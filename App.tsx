@@ -13,6 +13,7 @@ import Toast from './components/Toast';
 import { Pattern, ProjectData, MasterEffectsParams } from './types';
 import { INITIAL_MASTER_PARAMS } from './constants';
 import { MASTER_STORAGE_KEY, parseMasterSettings, serializeMasterSettings } from './services/masterSettings';
+import { SkinId, SKIN_OPTIONS, loadSkin, saveSkin, applySkinToDocument } from './services/skinSettings';
 import { audioEngine } from './services/audioService';
 import { ALL_MIDI_INPUTS } from './services/MidiService';
 import { logger } from './services/logger';
@@ -40,7 +41,13 @@ const App: React.FC = () => {
   const [selectedInstrumentId, setSelectedInstrumentId] = useState<string | null>(null);
   const [masterVolume, setMasterVolume] = useState<number>(0.7);
   const [masterParams, setMasterParams] = useState<MasterEffectsParams>(loadMasterSettings);
+  const [skin, setSkin] = useState<SkinId>(loadSkin);
   const [isSongModeActive, setIsSongModeActive] = useState<boolean>(false);
+
+  useEffect(() => {
+    applySkinToDocument(skin);
+    saveSkin(skin);
+  }, [skin]);
   const [currentSongStep, setCurrentSongStep] = useState<number | null>(null);
 
   useEffect(() => {
@@ -265,12 +272,36 @@ const App: React.FC = () => {
     setIsSongModeActive(true);
   }, [isPlaying, sequencerEngine, applyGeneratedSong]);
 
+  const getMasterLevel = useCallback(() => audioEngine.getMasterLevel(), []);
+
   return (
-    <div className="bg-gray-900 text-white min-h-screen flex flex-col items-center justify-start p-4 font-sans">
+    <div className="app-shell bg-gray-900 text-white min-h-screen flex flex-col items-center justify-start p-4 font-sans">
       <div className="w-full max-w-7xl mx-auto space-y-6">
-        <header className="text-center">
-          <h1 className="text-4xl md:text-5xl font-bold text-yellow-400 tracking-tight">O Grove Son</h1>
-          <p className="text-gray-400 mt-1">Unha caixa de ritmos con liña de baixo e vocoder</p>
+        <header className="flex flex-col md:flex-row items-center justify-between gap-4 pb-2 border-b border-gray-800">
+          <div className="text-center md:text-left">
+            <h1 className="text-4xl md:text-5xl font-bold text-yellow-400 tracking-tight">O Grove Son</h1>
+            <p className="text-gray-400 mt-1">Unha caixa de ritmos con liña de baixo e vocoder</p>
+          </div>
+          <div className="flex items-center gap-2 bg-gray-900/70 border border-gray-700 rounded-lg px-3 py-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-gray-400">Aspecto</span>
+            <div className="flex gap-1" role="group" aria-label="Selector de aspecto">
+              {SKIN_OPTIONS.map(option => (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setSkin(option.id)}
+                  aria-pressed={skin === option.id}
+                  className={`px-3 py-1 text-xs font-semibold rounded-sm transition-colors ${
+                    skin === option.id
+                      ? 'bg-yellow-500 text-gray-900'
+                      : 'bg-gray-700 text-gray-200 hover:bg-gray-600'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </header>
         <main className="space-y-6 flex flex-col items-center">
           <TransportControls
@@ -284,6 +315,8 @@ const App: React.FC = () => {
             onTimeSignatureChange={handleTimeSignatureChange}
             masterVolume={masterVolume}
             onMasterVolumeChange={handleMasterVolumeChange}
+            skin={skin}
+            getMasterLevel={getMasterLevel}
           />
           <div className="flex flex-col md:flex-row gap-4">
             <MidiPortSelector id="midi-output" label="Saída MIDI" fixedOptions={MIDI_OUTPUT_OPTIONS} onSelect={handleMidiOutputChange} subscribePorts={audioEngine.subscribeMidiOutputs} />
@@ -330,6 +363,7 @@ const App: React.FC = () => {
                 onVolumeChange={handleVolumeChange}
                 onInstrumentAction={handleInstrumentAction}
                 isInstrumentPasteDisabled={instrumentClipboard === null}
+                skin={skin}
               />
               {basslinePattern && (
                 <BasslineSequencer
@@ -341,6 +375,7 @@ const App: React.FC = () => {
                   onStepClear={handleClearBasslineStep}
                   onParamChange={handleBasslineParamChange}
                   onControlToggle={handleBasslineControlToggle}
+                  skin={skin}
                 />
               )}
               <MasterControls

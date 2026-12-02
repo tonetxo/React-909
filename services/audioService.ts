@@ -46,6 +46,8 @@ export class AudioEngine {
     private masterSoftClipper: WaveShaperNode | null = null;
     private masterDriveOutput: GainNode | null = null;
     private masterLimiter: DynamicsCompressorNode | null = null;
+    private masterAnalyser: AnalyserNode | null = null;
+    private masterMeterData: Float32Array<ArrayBuffer> | null = null;
     private bassSidechainGain: GainNode | null = null;
     private vocoderSidechainGain: GainNode | null = null;
     private softClipCurve: Float32Array<ArrayBuffer> | null = null;
@@ -258,6 +260,11 @@ export class AudioEngine {
         this.masterGain = context.createGain();
         this.masterGain.gain.value = 0.7;
 
+        this.masterAnalyser = context.createAnalyser();
+        this.masterAnalyser.fftSize = 256;
+        this.masterAnalyser.smoothingTimeConstant = 0.4;
+        this.masterMeterData = new Float32Array(this.masterAnalyser.fftSize);
+
         this.masterInput.connect(this.masterHighpass);
         this.masterHighpass.connect(this.masterCompressor);
         this.masterCompressor.connect(this.masterCompMakeup);
@@ -266,10 +273,34 @@ export class AudioEngine {
         this.masterSoftClipper.connect(this.masterDriveOutput);
         this.masterDriveOutput.connect(this.masterLimiter);
         this.masterLimiter.connect(this.masterGain);
+        this.masterGain.connect(this.masterAnalyser);
         this.masterGain.connect(context.destination);
 
         this.softClipCurve = createSoftClipCurve();
         this.applyMasterParams();
+    }
+
+    /** Returns normalized master output level in [0, 1] (-36 dBFS .. +3 dBFS) for the VU meter. */
+    public getMasterLevel(): number {
+        if (
+            !this.masterAnalyser ||
+            !this.masterMeterData ||
+            !this.audioContext ||
+            this.audioContext.state !== 'running'
+        ) {
+            return 0;
+        }
+        this.masterAnalyser.getFloatTimeDomainData(this.masterMeterData);
+        let sum = 0;
+        const data = this.masterMeterData;
+        for (let i = 0; i < data.length; i++) {
+            const sample = data[i];
+            sum += sample * sample;
+        }
+        const rms = Math.sqrt(sum / data.length);
+        if (rms <= 1e-5) return 0;
+        const db = 20 * Math.log10(rms);
+        return Math.min(1, Math.max(0, (db + 36) / 39));
     }
 
     public async ensureAudioInitialized(): Promise<AudioContext> {
@@ -653,6 +684,19 @@ export class AudioEngine {
             this.visualizerData = new Uint8Array(bufferLength);
         }
 
+        let cachedSkin: string | undefined;
+        let bgColor = 'rgb(17 24 39)';
+        let barColor = 'rgb(250 204 21)';
+
+        const readThemeColors = () => {
+            const currentSkin = document.documentElement.dataset.skin ?? 'classic';
+            if (currentSkin === cachedSkin) return;
+            cachedSkin = currentSkin;
+            const styles = getComputedStyle(document.documentElement);
+            bgColor = styles.getPropertyValue('--color-gray-900').trim() || 'rgb(17 24 39)';
+            barColor = styles.getPropertyValue('--color-yellow-400').trim() || 'rgb(250 204 21)';
+        };
+
         const draw = () => {
             if (!this.vocoderEnabled || !this.micAnalyser || !this.visualizerData) {
                 canvasCtx.clearRect(0, 0, canvas.width, canvas.height);
@@ -660,9 +704,10 @@ export class AudioEngine {
                 return;
             }
 
+            readThemeColors();
             this.micAnalyser.getByteTimeDomainData(this.visualizerData);
 
-            canvasCtx.fillStyle = 'rgb(17 24 39)';
+            canvasCtx.fillStyle = bgColor;
             canvasCtx.fillRect(0, 0, canvas.width, canvas.height);
 
             let sum = 0;
@@ -673,7 +718,7 @@ export class AudioEngine {
             const rms = Math.sqrt(sum / bufferLength);
             const height = rms * canvas.height;
 
-            canvasCtx.fillStyle = 'rgb(250 204 21)';
+            canvasCtx.fillStyle = barColor;
             canvasCtx.fillRect(0, canvas.height - height, canvas.width, height);
 
             this.visualizerFrameId = requestAnimationFrame(draw);
@@ -967,6 +1012,8 @@ export class AudioEngine {
             void this.audioContext.close();
         }
         this.audioContext = null;
+        this.masterAnalyser = null;
+        this.masterMeterData = null;
         this.isInitialized = false;
         this.initializationPromise = null;
     }

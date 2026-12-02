@@ -1,12 +1,14 @@
 import React from 'react';
 import { Velocity } from '../types';
 import { getDrumVelocityStyle, velocityToPercent } from '../services/velocity';
+import type { SkinId } from '../services/skinSettings';
 
 interface StepProps {
   instrumentIndex: number;
   stepIndex: number;
   velocity: Velocity;
   isCurrent: boolean;
+  skin?: SkinId;
   onStepClick: (instrumentIndex: number, stepIndex: number) => void;
   onStepClear: (instrumentIndex: number, stepIndex: number) => void;
 }
@@ -16,11 +18,12 @@ const Step: React.FC<StepProps> = React.memo(({
   stepIndex,
   velocity,
   isCurrent,
+  skin = 'classic',
   onStepClick,
   onStepClear,
 }) => {
   const baseClasses = "w-full h-8 rounded-md border-2 transition-all duration-100 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-offset-gray-800 focus:ring-yellow-400";
-  const velocityStyle = getDrumVelocityStyle(velocity);
+  const velocityStyle = getDrumVelocityStyle(velocity, skin);
   const volumePercent = velocityToPercent(velocity);
 
   const activeClasses = velocity > 0

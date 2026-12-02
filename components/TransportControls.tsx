@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-
 import { TimeSignature } from '../types';
+import type { SkinId } from '../services/skinSettings';
+import AnalogVuMeter from './AnalogVuMeter';
 
 interface TransportControlsProps {
   isPlaying: boolean;
@@ -13,6 +14,8 @@ interface TransportControlsProps {
   onTimeSignatureChange: (timeSignature: TimeSignature) => void;
   masterVolume: number;
   onMasterVolumeChange: (value: number) => void;
+  skin?: SkinId;
+  getMasterLevel?: () => number;
 }
 
 const PlayIcon = () => (
@@ -27,6 +30,8 @@ const StopIcon = () => (
   </svg>
 );
 
+const defaultGetLevel = () => 0;
+
 const TransportControls: React.FC<TransportControlsProps> = React.memo(({
   isPlaying,
   onPlayToggle,
@@ -37,7 +42,9 @@ const TransportControls: React.FC<TransportControlsProps> = React.memo(({
   timeSignature,
   onTimeSignatureChange,
   masterVolume,
-  onMasterVolumeChange
+  onMasterVolumeChange,
+  skin = 'carbon-bronze',
+  getMasterLevel = defaultGetLevel,
 }) => {
   const [tempoInput, setTempoInput] = useState(String(tempo));
   const [swingInput, setSwingInput] = useState(String(swing));
@@ -91,15 +98,16 @@ const TransportControls: React.FC<TransportControlsProps> = React.memo(({
   };
 
   return (
-    <div className="grid grid-cols-[auto_1fr] items-center gap-x-6 gap-y-4 p-4 bg-gray-900/50 rounded-lg border border-gray-700">
-      <button
-        onClick={onPlayToggle}
-        className="row-span-3 px-6 py-3 bg-yellow-500 text-gray-900 font-bold rounded-md hover:bg-yellow-400 transition-colors duration-200 flex items-center justify-center space-x-2 shadow-lg h-full"
-        aria-label={isPlaying ? 'Parar' : 'Reproducir'}
-      >
-        {isPlaying ? <StopIcon /> : <PlayIcon />}
-        <span>{isPlaying ? 'Parar' : 'Reproducir'}</span>
-      </button>
+    <div className="flex flex-col md:flex-row items-center gap-6 p-4 bg-gray-900/50 rounded-lg border border-gray-700">
+      <div className="grid grid-cols-[auto_1fr] items-center gap-x-6 gap-y-4">
+        <button
+          onClick={onPlayToggle}
+          className="row-span-3 px-6 py-3 bg-yellow-500 text-gray-900 font-bold rounded-md hover:bg-yellow-400 transition-colors duration-200 flex items-center justify-center space-x-2 shadow-lg h-full"
+          aria-label={isPlaying ? 'Parar' : 'Reproducir'}
+        >
+          {isPlaying ? <StopIcon /> : <PlayIcon />}
+          <span>{isPlaying ? 'Parar' : 'Reproducir'}</span>
+        </button>
 
       <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3">
         <label htmlFor="tempo" className="text-gray-300 font-medium w-16 text-right">Tempo</label>
@@ -172,6 +180,9 @@ const TransportControls: React.FC<TransportControlsProps> = React.memo(({
         />
         <span className="text-lg font-mono bg-gray-800 text-white px-3 py-1 rounded-md w-24 text-center">{Math.round(masterVolume * 100)}%</span>
       </div>
+      </div>
+
+      <AnalogVuMeter skin={skin} getLevel={getMasterLevel} />
     </div>
   );
 });

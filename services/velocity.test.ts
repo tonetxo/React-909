@@ -57,5 +57,10 @@ describe('velocity style helpers', () => {
     const bassMid = getBasslineVelocityStyle(2.5)!;
     expect(bassMid.backgroundImage).toContain('50%');
     expect(bassMid.borderColor).toBeDefined();
+
+    const carbonDrum = getDrumVelocityStyle(3, 'carbon-bronze')!;
+    const carbonBass = getBasslineVelocityStyle(3, 'carbon-bronze')!;
+    expect(carbonDrum.backgroundImage).not.toBe(getDrumVelocityStyle(3, 'classic')!.backgroundImage);
+    expect(carbonBass.backgroundImage).not.toBe(getBasslineVelocityStyle(3, 'classic')!.backgroundImage);
   });
 });

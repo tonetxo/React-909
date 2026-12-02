@@ -1,5 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 import { Instrument, InstrumentParams, Velocity, TimeSignature } from '../types';
+import type { SkinId } from '../services/skinSettings';
 import Step from './Step';
 import InstrumentControls from './InstrumentControls';
 import ParameterControls from './ParameterControls';
@@ -19,6 +20,7 @@ interface SequencerProps {
   onVolumeChange: (instrumentId: string, value: number) => void;
   onInstrumentAction: (instrumentId: string, action: 'copy' | 'paste' | 'clear') => void;
   isInstrumentPasteDisabled: boolean;
+  skin?: SkinId;
 }
 
 const Sequencer: React.FC<SequencerProps> = React.memo(({
@@ -36,6 +38,7 @@ const Sequencer: React.FC<SequencerProps> = React.memo(({
   onVolumeChange,
   onInstrumentAction,
   isInstrumentPasteDisabled,
+  skin = 'classic',
 }) => {
   const beatsPerMeasure = timeSignature[0];
   const gridRef = useRef<HTMLDivElement>(null);
@@ -84,6 +87,7 @@ const Sequencer: React.FC<SequencerProps> = React.memo(({
                         stepIndex={stepIndex}
                         velocity={velocity as Velocity}
                         isCurrent={currentStep === stepIndex}
+                        skin={skin}
                         onStepClick={onStepClick}
                         onStepClear={onStepClear}
                       />

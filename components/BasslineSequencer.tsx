@@ -2,6 +2,7 @@ import React, { useRef, useEffect } from 'react';
 import { BasslinePattern, BasslineParams, BasslineStep, Waveform, TimeSignature } from '../types';
 import { BASSLINE_NOTES, WAVEFORMS, WAVEFORM_LABELS, BASSLINE_PARAM_DEFINITIONS } from '../constants';
 import { getBasslineVelocityStyle, velocityToPercent } from '../services/velocity';
+import type { SkinId } from '../services/skinSettings';
 import ParamSlider from './ParamSlider';
 import ToggleSwitch from './ToggleSwitch';
 
@@ -14,6 +15,7 @@ interface BasslineSequencerProps {
     onStepClear: (stepIndex: number) => void;
     onParamChange: (param: keyof BasslineParams, value: number | Waveform | boolean) => void;
     onControlToggle: (stepIndex: number, control: 'slide' | 'tie') => void;
+    skin?: SkinId;
 }
 
 const SYNTH_PARAMS: (keyof typeof BASSLINE_PARAM_DEFINITIONS)[] = ['cutoff', 'resonance', 'envelopeAmount', 'decay', 'accent'];
@@ -70,10 +72,11 @@ const BasslineStepColumn: React.FC<{
     step: BasslineStep;
     stepIndex: number;
     isCurrent: boolean;
+    skin: SkinId;
     onNoteClick: (stepIndex: number, note: number) => void;
     onStepClear: (stepIndex: number) => void;
     onControlToggle: (stepIndex: number, control: 'slide' | 'tie') => void;
-}> = React.memo(({ step, stepIndex, isCurrent, onNoteClick, onStepClear, onControlToggle }) => {
+}> = React.memo(({ step, stepIndex, isCurrent, skin, onNoteClick, onStepClear, onControlToggle }) => {
     const handleContextMenu = (event: React.MouseEvent) => {
         event.preventDefault();
         onStepClear(stepIndex);
@@ -92,7 +95,7 @@ const BasslineStepColumn: React.FC<{
                             data-bass-note={note}
                             onClick={() => onNoteClick(stepIndex, note)}
                             onContextMenu={handleContextMenu}
-                            style={isActive ? getBasslineVelocityStyle(step.velocity) : undefined}
+                            style={isActive ? getBasslineVelocityStyle(step.velocity, skin) : undefined}
                             title={`${volumePercent}%`}
                             className={`w-full h-5 rounded-xs border transition-all duration-100 
                                 ${isCurrent ? 'ring-2 ring-white z-10' : ''}
@@ -135,7 +138,8 @@ const BasslineSequencer: React.FC<BasslineSequencerProps> = React.memo(({
     onVelocityWheel,
     onStepClear,
     onParamChange,
-    onControlToggle
+    onControlToggle,
+    skin = 'classic',
 }) => {
     const { sequence, params } = basslinePattern;
     const beatsPerMeasure = timeSignature[0];
@@ -199,6 +203,7 @@ const BasslineSequencer: React.FC<BasslineSequencerProps> = React.memo(({
                                         step={step}
                                         stepIndex={stepIndex}
                                         isCurrent={currentStep === stepIndex}
+                                        skin={skin}
                                         onNoteClick={onNoteClick}
                                         onStepClear={onStepClear}
                                         onControlToggle={onControlToggle}

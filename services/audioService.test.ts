@@ -35,10 +35,19 @@ const createMockAudioContext = () => {
     disconnect: ReturnType<typeof vi.fn>;
   }> = [];
 
+  const analysers: Array<{
+    fftSize: number;
+    smoothingTimeConstant: number;
+    getFloatTimeDomainData: ReturnType<typeof vi.fn>;
+    connect: ReturnType<typeof vi.fn>;
+    disconnect: ReturnType<typeof vi.fn>;
+  }> = [];
+
   const ctx = {
     gains,
     compressors,
     shapers,
+    analysers,
     get currentTime() {
       return performance.now() / 1000;
     },
@@ -117,6 +126,17 @@ const createMockAudioContext = () => {
       stop: vi.fn(),
       disconnect: vi.fn(),
     })),
+    createAnalyser: vi.fn(() => {
+      const node = {
+        fftSize: 256,
+        smoothingTimeConstant: 0.8,
+        getFloatTimeDomainData: vi.fn((arr: Float32Array) => arr.fill(0)),
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+      };
+      analysers.push(node);
+      return node;
+    }),
     resume: vi.fn().mockResolvedValue(undefined),
     close: vi.fn().mockResolvedValue(undefined),
   };
@@ -344,5 +364,22 @@ describe('AudioEngine', () => {
     bassSidechain.gain.setTargetAtTime.mockClear();
     engine.playSound('snare', 5, { pitch: 180, decay: 0.2, snappy: 0.5 }, 0.6, 2.5);
     expect(bassSidechain.gain.setTargetAtTime).not.toHaveBeenCalled();
+  });
+
+  it('computes normalized master output level from masterAnalyser', async () => {
+    expect(engine.getMasterLevel()).toBe(0);
+    await engine.ensureAudioInitialized();
+
+    // Silence -> 0
+    expect(engine.getMasterLevel()).toBe(0);
+
+    // ~ -6 dBFS RMS -> ( -6 + 36 ) / 39 ≈ 0.769
+    const masterAnalyser = mockCtx.analysers[0];
+    masterAnalyser.getFloatTimeDomainData.mockImplementationOnce((arr: Float32Array) => {
+      arr.fill(0.5);
+    });
+    const level = engine.getMasterLevel();
+    expect(level).toBeGreaterThan(0.7);
+    expect(level).toBeLessThanOrEqual(1);
   });
 });
