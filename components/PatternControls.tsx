@@ -36,9 +36,9 @@ const PatternControls: React.FC<PatternControlsProps> = React.memo(({
 
     return (
         <div className="p-4 bg-gray-900/50 rounded-lg border border-gray-700 w-full">
-            <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3 text-center">Patterns</h4>
+            <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3 text-center">Patróns</h4>
             <div className="flex items-center justify-center gap-4 flex-wrap">
-                <div className="flex gap-2" role="group" aria-label="Pattern Slots">
+                <div className="flex gap-2" role="group" aria-label="Ranuras de patrón">
                     {patterns.map((pattern, index) => {
                         const isSelected = index === selectedPatternIndex;
                         const hasData = pattern !== null;
@@ -59,59 +59,59 @@ const PatternControls: React.FC<PatternControlsProps> = React.memo(({
                                 onClick={() => onLoad(index)}
                                 className={`${baseClasses} ${stateClasses}`}
                                 aria-pressed={isSelected}
-                                aria-label={`Select and load pattern ${index + 1}${hasData ? ' (has data)' : ''}`}
+                                aria-label={`Seleccionar e cargar patrón ${index + 1}${hasData ? ' (con datos)' : ''}`}
                             >
                                 {isCurrentlyPlaying && (
-                                    <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-green-400 rounded-full animate-pulse" title="Currently Playing"></span>
+                                    <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-green-400 rounded-full animate-pulse" title="Reproducindo"></span>
                                 )}
                                 {index + 1}
                             </button>
                         );
                     })}
                 </div>
-                <div className="flex gap-2 flex-wrap justify-center" role="group" aria-label="Pattern Actions">
+                <div className="flex gap-2 flex-wrap justify-center" role="group" aria-label="Accións de patrón">
                     <button
                         onClick={onSave}
                         className="px-5 py-2 bg-yellow-500 text-gray-900 font-bold rounded-md hover:bg-yellow-400 transition-colors duration-200 shadow-lg h-10"
-                        aria-label={`Save current sequence to pattern slot ${selectedPatternIndex + 1}`}
+                        aria-label={`Gardar a secuencia actual na ranura ${selectedPatternIndex + 1}`}
                     >
-                        Save
+                        Gardar
                     </button>
                     <button
                         onClick={onCopy}
                         className="px-5 py-2 bg-gray-600 text-white font-bold rounded-md hover:bg-gray-500 transition-colors duration-200 shadow-lg h-10"
-                        aria-label={`Copy current pattern to clipboard`}
+                        aria-label="Copiar o patrón actual ao portapapeis"
                     >
-                        Copy
+                        Copiar
                     </button>
                     <button
                         onClick={onPaste}
                         disabled={isClipboardEmpty}
                         className="px-5 py-2 font-bold rounded-md transition-colors duration-200 shadow-lg h-10 disabled:bg-gray-800 disabled:text-gray-500 disabled:cursor-not-allowed bg-gray-600 text-white hover:bg-gray-500"
-                        aria-label={`Paste copied pattern to slot ${selectedPatternIndex + 1}`}
+                        aria-label={`Pegar o patrón copiado na ranura ${selectedPatternIndex + 1}`}
                     >
-                        Paste
+                        Pegar
                     </button>
                     <button
                         onClick={onExport}
                         className="px-5 py-2 bg-blue-500 text-white font-bold rounded-md hover:bg-blue-400 transition-colors duration-200 shadow-lg h-10"
-                        aria-label="Export project (patterns and song) to a JSON file"
+                        aria-label="Exportar proxecto (patróns e canción) a un ficheiro JSON"
                     >
-                        Export
+                        Exportar
                     </button>
                     <button
                         onClick={handleImportClick}
                         className="px-5 py-2 bg-green-500 text-white font-bold rounded-md hover:bg-green-400 transition-colors duration-200 shadow-lg h-10"
-                        aria-label="Import project from a JSON file"
+                        aria-label="Importar proxecto desde un ficheiro JSON"
                     >
-                        Import
+                        Importar
                     </button>
                     <button
                         onClick={onReset}
                         className="px-5 py-2 bg-red-500 text-white font-bold rounded-md hover:bg-red-400 transition-colors duration-200 shadow-lg h-10"
-                        aria-label="Reset all patterns and song to initial state"
+                        aria-label="Restablecer todos os patróns e a canción ao estado inicial"
                     >
-                        Reset
+                        Restablecer
                     </button>
                     <input
                         type="file"

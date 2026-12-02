@@ -32,6 +32,15 @@ function createWindow() {
   });
   session.setPermissionCheckHandler((webContents, permission) => allowedPermissions.has(permission));
 
+  // Prevent popups and external navigations from inside the renderer.
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const allowedOrigin = isDev ? 'http://localhost:3000' : 'file://';
+    if (!url.startsWith(allowedOrigin)) {
+      event.preventDefault();
+    }
+  });
+
   // and load the index.html of the app.
   if (isDev) {
     // In development, load the Vite dev server URL.
@@ -106,13 +115,18 @@ function createMenu() {
           label: 'About',
           click: () => {
             const { dialog } = require('electron');
-            dialog.showMessageBox(mainWindow, {
+            const options = {
               type: 'info',
               title: 'About GrooveGal',
               message: 'GrooveGal',
-              detail: `Version: 0.1.0\n\nAutor: Toño Pita\nEmail: tonetxo@gmail.com\n\nA web-based drum machine and step sequencer inspired by the TR-909.`,
+              detail: `Version: ${app.getVersion()}\n\nAutor: Toño Pita\nEmail: tonetxo@gmail.com\n\nA web-based drum machine and step sequencer inspired by the TR-909.`,
               buttons: ['OK']
-            });
+            };
+            if (mainWindow) {
+              dialog.showMessageBox(mainWindow, options);
+            } else {
+              dialog.showMessageBox(options);
+            }
           }
         }
       ]

@@ -1,26 +1,10 @@
-import { Instrument, Velocity, BasslinePattern, ParamDefinition, VocoderParams, VocoderCarrier, Waveform } from './types';
+import { Instrument, Velocity, BasslinePattern, ParamDefinition, VocoderParams, VocoderCarrier, Waveform, MasterEffectsParams, SidechainTarget } from './types';
 
 export const WAVEFORMS: Waveform[] = ['sawtooth', 'square', 'sine', 'triangle'];
 export const WAVEFORM_LABELS: Record<Waveform, string> = { sawtooth: 'SAW', square: 'SQR', sine: 'SIN', triangle: 'TRI' };
 
 export const INITIAL_TEMPO = 120;
 export const INITIAL_SWING = 0;
-
-export const DRUM_VELOCITY_COLORS = [
-  'bg-yellow-200 border-yellow-100', // 1 (Pale Yellow)
-  'bg-yellow-400 border-yellow-300', // 2
-  'bg-orange-400 border-orange-300', // 3
-  'bg-red-500 border-red-400',       // 4
-  'bg-red-600 border-red-500',       // 5 (Red)
-];
-
-export const BASSLINE_VELOCITY_COLORS = [
-  'bg-sky-200/80 border-sky-100',    // 1 (Light Sky Blue)
-  'bg-sky-400/80 border-sky-300',    // 2
-  'bg-sky-600/80 border-sky-500',    // 3
-  'bg-blue-600/80 border-blue-500',  // 4
-  'bg-blue-800/80 border-blue-700',  // 5 (Dark Cobalt Blue)
-];
 
 export const BASSLINE_MIDI_MIN = 24; // C1
 export const BASSLINE_MIDI_MAX = 47; // B2
@@ -195,6 +179,7 @@ export const getInitialInstruments = (steps: number): Instrument[] => [
     isSolo: false,
     params: {
       pitch: 300,
+      decay: 0.5,
       metal: 0.5,
       reverbSend: 0,
       delaySend: 0,
@@ -202,7 +187,7 @@ export const getInitialInstruments = (steps: number): Instrument[] => [
     },
     paramDefinitions: {
       pitch: { label: 'Pitch', min: 200, max: 800, step: 1 },
-      decay: { label: 'Decay', min: 0.01, max: 0.2, step: 0.001 },
+      decay: { label: 'Decay', min: 0.05, max: 1, step: 0.01 },
       metal: { label: 'Metal', min: 0, max: 1, step: 0.01 },
       reverbSend: { label: 'Reverb', min: 0, max: 1, step: 0.01 },
       delaySend: { label: 'Delay', min: 0, max: 1, step: 0.01 },
@@ -235,17 +220,29 @@ export const getInitialInstruments = (steps: number): Instrument[] => [
   },
 ];
 
+export const BASSLINE_PARAM_DEFINITIONS = {
+  cutoff: { label: 'Cutoff', min: 100, max: 5000, step: 10 },
+  resonance: { label: 'Resonance', min: 0, max: 20, step: 0.1 },
+  envelopeAmount: { label: 'Env Mod', min: 0, max: 4000, step: 10 },
+  decay: { label: 'Decay', min: 0.1, max: 2, step: 0.01 },
+  accent: { label: 'Accent Amt', min: 0, max: 1, step: 0.01 },
+  volume: { label: 'Volume', min: 0, max: 1, step: 0.01 },
+  reverbSend: { label: 'Reverb', min: 0, max: 1, step: 0.01 },
+  delaySend: { label: 'Delay', min: 0, max: 1, step: 0.01 },
+  flangerSend: { label: 'Flanger', min: 0, max: 1, step: 0.01 },
+} as const;
+
 export const getInitialBasslinePattern = (steps: number): BasslinePattern => ({
   sequence: Array(steps).fill(0).map(() => ({ note: null, velocity: 0, slide: false, tie: false })),
   params: {
     enabled: true,
     waveform: 'sawtooth',
-    cutoff: 800,
-    resonance: 5,
-    envelopeAmount: 2000,
+    cutoff: 480,
+    resonance: 2,
+    envelopeAmount: 750,
     decay: 0.3,
-    accent: 0.5,
-    volume: 0.25,
+    accent: 0.35,
+    volume: 0.35,
     reverbSend: 0,
     delaySend: 0,
     flangerSend: 0,
@@ -294,4 +291,21 @@ export const INITIAL_VOCODER_PARAMS: VocoderParams = {
   release: 0.03,
   sibilance: 0.5,
   qFactor: 5,
+};
+
+export const SIDECHAIN_TARGETS: SidechainTarget[] = ['bass', 'vocoder', 'both'];
+
+export const MASTER_PARAM_RANGES = {
+  compression: { min: 0, max: 1, step: 0.01 },
+  drive: { min: 0, max: 1, step: 0.01 },
+  sidechain: { min: 0, max: 1, step: 0.01 },
+} as const;
+
+export const INITIAL_MASTER_PARAMS: MasterEffectsParams = {
+  enabled: true,
+  compression: 0.35,
+  drive: 0.15,
+  limiter: true,
+  sidechain: 0,
+  sidechainTarget: 'bass',
 };

@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Instrument } from '../types';
 import ContextMenu, { ContextMenuItem } from './ContextMenu';
 
@@ -8,53 +8,62 @@ interface InstrumentControlsProps {
   onSelect: (instrumentId: string) => void;
   onMuteToggle: (instrumentId: string) => void;
   onSoloToggle: (instrumentId: string) => void;
-  onCopy: (instrumentId: string) => void;
-  onPaste: (instrumentId: string) => void;
-  onClear: (instrumentId: string) => void;
+  onAction: (instrumentId: string, action: 'copy' | 'paste' | 'clear') => void;
   isPasteDisabled: boolean;
 }
 
-const InstrumentControls: React.FC<InstrumentControlsProps> = ({
+const InstrumentControls: React.FC<InstrumentControlsProps> = React.memo(({
   instrument,
   isSelected,
   onSelect,
   onMuteToggle,
   onSoloToggle,
-  onCopy,
-  onPaste,
-  onClear,
+  onAction,
   isPasteDisabled,
 }) => {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
-  const longPressTimeout = useRef<NodeJS.Timeout | null>(null);
+  const longPressTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleContextMenu = (event: React.MouseEvent | React.TouchEvent) => {
+  useEffect(() => {
+    return () => {
+      if (longPressTimeout.current) {
+        clearTimeout(longPressTimeout.current);
+      }
+    };
+  }, []);
+
+  const handleContextMenu = (event: React.MouseEvent) => {
     event.preventDefault();
-    const clientX = 'touches' in event ? event.touches[0].clientX : event.clientX;
-    const clientY = 'touches' in event ? event.touches[0].clientY : event.clientY;
-    setContextMenu({ x: clientX, y: clientY });
+    setContextMenu({ x: event.clientX, y: event.clientY });
   };
 
   const handleTouchStart = (event: React.TouchEvent) => {
+    const touch = event.touches[0];
+    if (!touch) return;
+    const coords = { x: touch.clientX, y: touch.clientY };
+    if (longPressTimeout.current) {
+      clearTimeout(longPressTimeout.current);
+    }
     longPressTimeout.current = setTimeout(() => {
-        handleContextMenu(event);
+      setContextMenu(coords);
     }, 500); // 500ms for long press
   };
 
   const handleTouchEnd = () => {
     if (longPressTimeout.current) {
-        clearTimeout(longPressTimeout.current);
+      clearTimeout(longPressTimeout.current);
+      longPressTimeout.current = null;
     }
   };
 
-  const closeContextMenu = () => {
+  const closeContextMenu = useCallback(() => {
     setContextMenu(null);
-  };
+  }, []);
 
   const menuItems: ContextMenuItem[] = [
-    { label: 'Copy', action: () => onCopy(instrument.id) },
-    { label: 'Paste', action: () => onPaste(instrument.id), disabled: isPasteDisabled },
-    { label: 'Clear', action: () => onClear(instrument.id) },
+    { label: 'Copiar', action: () => onAction(instrument.id, 'copy') },
+    { label: 'Pegar', action: () => onAction(instrument.id, 'paste'), disabled: isPasteDisabled },
+    { label: 'Limpar', action: () => onAction(instrument.id, 'clear') },
   ];
 
   const nameButtonClasses = `text-sm font-semibold tracking-wider truncate text-left w-full h-full px-2 rounded-l-md transition-colors duration-150 ${
@@ -99,6 +108,6 @@ const InstrumentControls: React.FC<InstrumentControlsProps> = ({
       )}
     </div>
   );
-};
+});
 
 export default InstrumentControls;

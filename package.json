@@ -19,7 +19,6 @@
     "email": "tonetxo@gmail.com"
   },
   "dependencies": {
-    "easymidi": "^3.1.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
@@ -32,6 +31,7 @@
     "@vitejs/plugin-react": "^6.1.2",
     "baseline-browser-mapping": "^2.11.30",
     "concurrently": "^9.2.1",
+    "easymidi": "^3.1.0",
     "electron": "^45.0.0",
     "electron-builder": "^26.15.3",
     "tailwindcss": "^4.3.3",

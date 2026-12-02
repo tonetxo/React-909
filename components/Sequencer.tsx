@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useEffect } from 'react';
 import { Instrument, InstrumentParams, Velocity, TimeSignature } from '../types';
 import Step from './Step';
 import InstrumentControls from './InstrumentControls';
@@ -10,6 +10,7 @@ interface SequencerProps {
   selectedInstrumentId: string | null;
   timeSignature: TimeSignature;
   onStepClick: (instrumentIndex: number, stepIndex: number) => void;
+  onStepVelocityWheel: (instrumentIndex: number, stepIndex: number, deltaY: number) => void;
   onStepClear: (instrumentIndex: number, stepIndex: number) => void;
   onInstrumentSelect: (instrumentId: string) => void;
   onMuteToggle: (instrumentId: string) => void;
@@ -26,6 +27,7 @@ const Sequencer: React.FC<SequencerProps> = React.memo(({
   selectedInstrumentId,
   timeSignature,
   onStepClick,
+  onStepVelocityWheel,
   onStepClear,
   onInstrumentSelect,
   onMuteToggle,
@@ -36,14 +38,28 @@ const Sequencer: React.FC<SequencerProps> = React.memo(({
   isInstrumentPasteDisabled,
 }) => {
   const beatsPerMeasure = timeSignature[0];
+  const gridRef = useRef<HTMLDivElement>(null);
 
-  const handleContextMenu = (event: React.MouseEvent, instrumentIndex: number, stepIndex: number) => {
-    event.preventDefault();
-    onStepClear(instrumentIndex, stepIndex);
-  };
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+    const handleWheel = (e: WheelEvent) => {
+      const cell = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-step-index]');
+      if (!cell) return;
+      e.preventDefault();
+      if (e.deltaY === 0) return;
+      const instrumentIndex = Number(cell.dataset.instrumentIndex);
+      const stepIndex = Number(cell.dataset.stepIndex);
+      if (Number.isInteger(instrumentIndex) && Number.isInteger(stepIndex)) {
+        onStepVelocityWheel(instrumentIndex, stepIndex, e.deltaY);
+      }
+    };
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [onStepVelocityWheel]);
 
   return (
-    <div className="bg-gray-900/50 p-4 rounded-lg border border-gray-700 shadow-inner w-full">
+    <div ref={gridRef} className="bg-gray-900/50 p-4 rounded-lg border border-gray-700 shadow-inner w-full">
       <div className="flex flex-col gap-y-1">
         {instruments.map((instrument, instrumentIndex) => (
           <div key={instrument.id}>
@@ -54,9 +70,7 @@ const Sequencer: React.FC<SequencerProps> = React.memo(({
                 onSelect={onInstrumentSelect}
                 onMuteToggle={onMuteToggle}
                 onSoloToggle={onSoloToggle}
-                onCopy={(id) => onInstrumentAction(id, 'copy')}
-                onPaste={(id) => onInstrumentAction(id, 'paste')}
-                onClear={(id) => onInstrumentAction(id, 'clear')}
+                onAction={onInstrumentAction}
                 isPasteDisabled={isInstrumentPasteDisabled}
               />
               <div className="flex items-center gap-1 ml-2 grow">
@@ -66,13 +80,15 @@ const Sequencer: React.FC<SequencerProps> = React.memo(({
                     <React.Fragment key={stepIndex}>
                       {isBeatSeparator && <div className="w-2" />}
                       <Step
+                        instrumentIndex={instrumentIndex}
+                        stepIndex={stepIndex}
                         velocity={velocity as Velocity}
                         isCurrent={currentStep === stepIndex}
-                        onClick={() => onStepClick(instrumentIndex, stepIndex)}
-                        onContextMenu={(e) => handleContextMenu(e, instrumentIndex, stepIndex)}
+                        onStepClick={onStepClick}
+                        onStepClear={onStepClear}
                       />
                     </React.Fragment>
-                  )
+                  );
                 })}
               </div>
             </div>

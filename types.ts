@@ -1,4 +1,4 @@
-export type Velocity = 0 | 1 | 2 | 3 | 4 | 5;
+export type Velocity = number; // 0 (off) to 5 (max), continuous
 
 export type Waveform = 'sine' | 'square' | 'sawtooth' | 'triangle';
 
@@ -95,6 +95,17 @@ export interface VocoderParams {
   poly: boolean; // synth carrier plays up to MAX_SYNTH_VOICES held notes (otherwise the last one)
   glide: number; // seconds for the Mono synth to slide to a new note (0 = jump)
   velocitySensitivity: number; // 0 (key velocity ignored) to 1 (full range)
+}
+
+export type SidechainTarget = 'bass' | 'vocoder' | 'both';
+
+export interface MasterEffectsParams {
+  enabled: boolean;
+  compression: number; // 0..1
+  drive: number; // 0..1
+  limiter: boolean;
+  sidechain: number; // 0..1
+  sidechainTarget: SidechainTarget;
 }
 
 export interface ProjectData {

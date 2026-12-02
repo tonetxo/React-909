@@ -1,6 +1,6 @@
 // electron-slave.js
 
-const easymidi = require('easymidi');
+import easymidi from 'easymidi';
 
 class MidiSlave {
   constructor(inputName) {
@@ -9,11 +9,8 @@ class MidiSlave {
     this.ppqnCounter = 0;
     this.lastTickTime = null;
     this.isRunning = false;
-    this.smoothedDelta = 0;
-    this.alpha = 0.15; // Increased smoothing factor for high tempo stability
     this.clockBuffer = []; // Buffer to calculate more stable tempo
     this.bufferSize = 24; // Buffer size for tempo calculation (1 quarter note at 24 PPQ)
-    this.syncAttempts = 0; // Track sync attempts to handle sync loss
 
     this.init();
   }
@@ -42,17 +39,9 @@ class MidiSlave {
           const avgDelta = this.clockBuffer.reduce((sum, val) => sum + val, 0) / this.clockBuffer.length;
           const bufferedTempo = (1_000_000_000 * 60) / (24 * avgDelta);
 
-          // For the first ticks after start, use more aggressive smoothing
-          let displayTempo = bufferedTempo;
-          if (this.ppqnCounter < 24) { // First quarter note
-            // Use even more smoothing for initial ticks to reduce perceived instability
-            const earlyBufferDelta = this.clockBuffer.reduce((sum, val) => sum + val, 0) / this.clockBuffer.length;
-            displayTempo = (1_000_000_000 * 60) / (24 * earlyBufferDelta);
-          }
-
           // Show detailed logging from the first tick
           if (this.ppqnCounter % 6 === 0) { // Every 6th tick (1/4 note at 24 ppq) to reduce log spam
-            console.log(`Tick: ${String(this.ppqnCounter).padStart(3)} | Delta: ${deltaMs} ms | Inst. Tempo: ${instantaneousTempo.toFixed(2)} BPM | Buffered: ${displayTempo.toFixed(2)} BPM`);
+            console.log(`Tick: ${String(this.ppqnCounter).padStart(3)} | Delta: ${deltaMs} ms | Inst. Tempo: ${instantaneousTempo.toFixed(2)} BPM | Buffered: ${bufferedTempo.toFixed(2)} BPM`);
           }
         }
         this.lastTickTime = now;
@@ -65,7 +54,6 @@ class MidiSlave {
         this.ppqnCounter = 0;
         this.lastTickTime = null;
         this.clockBuffer = []; // Clear buffer on start
-        this.syncAttempts = 0; // Reset sync attempts
 
         // Reset state properly to ensure clean start
         setTimeout(() => {
@@ -77,7 +65,6 @@ class MidiSlave {
       this.input.on('stop', () => {
         console.log('--- MIDI Stop Received ---');
         this.isRunning = false;
-        this.syncAttempts = 0; // Reset sync attempts
 
         // Clear any pending state to ensure clean stops
         this.lastTickTime = null;
@@ -87,7 +74,6 @@ class MidiSlave {
       this.input.on('continue', () => {
         console.log('--- MIDI Continue Received ---');
         this.isRunning = true;
-        this.syncAttempts = 0; // Reset sync attempts
       });
 
     } catch (error) {
@@ -130,4 +116,4 @@ class MidiSlave {
 //   }
 // }, 1000);
 
-module.exports = MidiSlave;
+export default MidiSlave;

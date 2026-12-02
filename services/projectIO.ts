@@ -1,7 +1,7 @@
 // services/projectIO.ts
 // Pure helpers to build, migrate and validate project data (localStorage + JSON import/export).
-import { Instrument, Pattern, ProjectData, TimeSignature, BasslineStep, Velocity } from '../types';
-import { getInitialInstruments, getInitialBasslinePattern, INITIAL_TEMPO, INITIAL_SWING } from '../constants';
+import { Instrument, InstrumentParams, Pattern, ProjectData, TimeSignature, BasslineStep, BasslineParams, Velocity } from '../types';
+import { getInitialInstruments, getInitialBasslinePattern, INITIAL_TEMPO, INITIAL_SWING, BASSLINE_PARAM_DEFINITIONS, WAVEFORMS } from '../constants';
 
 export const NUM_PATTERNS = 4;
 export const SONG_STEPS = 16;
@@ -22,7 +22,9 @@ const clampNumber = (value: unknown, min: number, max: number, fallback: number)
   typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
 
 const toVelocity = (value: unknown): Velocity =>
-  (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 5 ? value : 0) as Velocity;
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 5
+    ? Math.round(value * 100) / 100
+    : 0;
 
 export const sanitizeTimeSignature = (value: unknown): TimeSignature => {
   if (Array.isArray(value) && value.length === 2) {
@@ -51,6 +53,36 @@ const sanitizeBasslineStep = (step: unknown): BasslineStep => {
   return { note, velocity, slide: step.slide === true, tie: step.tie === true };
 };
 
+const sanitizeInstrumentParams = (loadedParams: unknown, instrument: Instrument): InstrumentParams => {
+  if (!isObject(loadedParams)) return { ...instrument.params };
+  const sanitized: InstrumentParams = {};
+  for (const key of Object.keys(instrument.paramDefinitions) as Array<keyof InstrumentParams>) {
+    const def = instrument.paramDefinitions[key];
+    const fallback = instrument.params[key];
+    if (def && fallback !== undefined) {
+      sanitized[key] = clampNumber(loadedParams[key], def.min, def.max, fallback);
+    }
+  }
+  return sanitized;
+};
+
+const sanitizeBasslineParams = (loadedParams: unknown, defaults: BasslineParams): BasslineParams => {
+  if (!isObject(loadedParams)) return { ...defaults };
+  const numericKeys = Object.keys(BASSLINE_PARAM_DEFINITIONS) as Array<keyof typeof BASSLINE_PARAM_DEFINITIONS>;
+  const sanitized: BasslineParams = {
+    ...defaults,
+    enabled: typeof loadedParams.enabled === 'boolean' ? loadedParams.enabled : defaults.enabled,
+    waveform: WAVEFORMS.includes(loadedParams.waveform as BasslineParams['waveform'])
+      ? (loadedParams.waveform as BasslineParams['waveform'])
+      : defaults.waveform,
+  };
+  for (const key of numericKeys) {
+    const def = BASSLINE_PARAM_DEFINITIONS[key];
+    sanitized[key] = clampNumber(loadedParams[key], def.min, def.max, defaults[key]);
+  }
+  return sanitized;
+};
+
 export const mergeInstrumentData = (loadedInstruments: unknown, steps: number): Instrument[] => {
   const newInstruments = getInitialInstruments(steps);
   if (!Array.isArray(loadedInstruments)) return newInstruments;
@@ -68,7 +100,7 @@ export const mergeInstrumentData = (loadedInstruments: unknown, steps: number): 
       volume: clampNumber(loaded.volume, 0, 1, instrument.volume),
       isMuted: typeof loaded.isMuted === 'boolean' ? loaded.isMuted : instrument.isMuted,
       isSolo: typeof loaded.isSolo === 'boolean' ? loaded.isSolo : instrument.isSolo,
-      params: isObject(loaded.params) ? { ...instrument.params, ...loaded.params } : instrument.params,
+      params: sanitizeInstrumentParams(loaded.params, instrument),
       sequence: Array.isArray(loaded.sequence)
         ? resizeSequence(loaded.sequence.map(toVelocity), steps, () => 0 as Velocity)
         : instrument.sequence,
@@ -106,7 +138,7 @@ export const mergePatternData = (loadedPattern: unknown): Pattern => {
         sequence: Array.isArray(loadedBassline.sequence)
           ? resizeSequence(loadedBassline.sequence.map(sanitizeBasslineStep), steps, emptyBasslineStep)
           : defaultBassline.sequence,
-        params: { ...defaultBassline.params, ...(isObject(loadedBassline.params) ? loadedBassline.params : {}) },
+        params: sanitizeBasslineParams(loadedBassline.params, defaultBassline.params),
       }
       : defaultBassline,
   };

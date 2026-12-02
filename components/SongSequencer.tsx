@@ -1,4 +1,5 @@
 import React from 'react';
+import ToggleSwitch from './ToggleSwitch';
 
 interface SongSequencerProps {
   sequence: (number | null)[];
@@ -25,45 +26,24 @@ const SongSequencer: React.FC<SongSequencerProps> = React.memo(({
     <div className="p-4 bg-gray-900/50 rounded-lg border border-gray-700 w-full">
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-4">
-          <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider">Song Mode</h4>
-          <button
-            onClick={onToggle}
-            role="switch"
-            aria-checked={isActive}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden focus:ring-2 focus:ring-yellow-500 focus:ring-offset-2 focus:ring-offset-gray-800 ${isActive ? 'bg-yellow-500' : 'bg-gray-600'
-              }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${isActive ? 'translate-x-5' : 'translate-x-0'
-                }`}
-            />
-          </button>
+          <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider">Modo Canción</h4>
+          <ToggleSwitch checked={isActive} onChange={onToggle} ariaLabel="Alternar Modo Canción" />
           <div className={`flex items-center gap-2 transition-opacity duration-200 ${isActive ? 'opacity-100' : 'opacity-40 pointer-events-none'}`}>
-            <label className="text-sm font-medium text-gray-300" htmlFor="song-loop-toggle">Loop</label>
-            <button
+            <label className="text-sm font-medium text-gray-300" htmlFor="song-loop-toggle">Bucle</label>
+            <ToggleSwitch
               id="song-loop-toggle"
-              onClick={onToggleLoop}
-              role="switch"
-              aria-checked={isLooping}
+              checked={isLooping}
+              onChange={onToggleLoop}
               disabled={!isActive}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden focus:ring-2 focus:ring-yellow-500 focus:ring-offset-2 focus:ring-offset-gray-800 disabled:cursor-not-allowed ${isLooping ? 'bg-yellow-500' : 'bg-gray-600'
-                }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${isLooping ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-              />
-            </button>
+            />
           </div>
         </div>
         <button
           onClick={onClear}
           className="px-4 py-1 text-xs bg-red-800/80 text-red-100 font-semibold rounded-md hover:bg-red-700 transition-colors duration-200"
-          aria-label="Clear song sequence"
+          aria-label="Limpar secuencia da canción"
         >
-          Clear
+          Limpar
         </button>
       </div>
 

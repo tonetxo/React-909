@@ -23,17 +23,25 @@ export class SequencerEngine {
   private queuedPatternIndex: number | null = null;
   private ignoreFirstStepZero: boolean = false;
 
-  constructor() {
-    this.audioEngine = audioEngine;
+  constructor(engine: AudioEngine = audioEngine) {
+    this.audioEngine = engine;
     this.audioEngine.setStepCallback(this.handleStepChange.bind(this));
     this.audioEngine.setOnStopCallback(() => {
-      this.isPlaying = false;
+      this.resetPlaybackState();
       if (this.callbacks) {
         this.callbacks.onPlaybackEnd();
         this.callbacks.onStepChange(null);
         this.callbacks.onSongStepChange(null);
       }
     });
+  }
+
+  private resetPlaybackState() {
+    this.isPlaying = false;
+    this.queuedPatternIndex = null;
+    this.queuedSongStep = null;
+    this.currentSongStep = null;
+    this.ignoreFirstStepZero = false;
   }
 
   setCallbacks(callbacks: SequencerCallbacks) {
@@ -45,15 +53,17 @@ export class SequencerEngine {
     this.patterns = patterns.map(pattern => {
       if (pattern === null) return null;
 
-      // Copy instruments array with deep copy of sequences
+      // Copy instruments array with deep copy of params and sequences
       const instruments = pattern.instruments.map(instr => ({
         ...instr,
+        params: { ...instr.params },
         sequence: [...instr.sequence] // Copy the sequence array
       }));
 
-      // Copy bassline sequence if it exists
+      // Copy bassline sequence and params if it exists
       const bassline = pattern.bassline ? {
         ...pattern.bassline,
+        params: { ...pattern.bassline.params },
         sequence: pattern.bassline.sequence.map(step => ({ ...step })) // Copy each step
       } : null;
 
@@ -206,13 +216,18 @@ export class SequencerEngine {
       }
 
       const patternLength = this.getPatternLength(pattern);
-      await this.audioEngine.start(
-        tempo,
-        swing,
-        pattern.instruments,
-        pattern.bassline!,
-        patternLength
-      );
+      try {
+        await this.audioEngine.start(
+          tempo,
+          swing,
+          pattern.instruments,
+          pattern.bassline,
+          patternLength
+        );
+      } catch (error) {
+        this.resetPlaybackState();
+        throw error;
+      }
 
       // Immediately queue the next pattern (or stop) to avoid missed deadlines for short patterns
       // or if the first pattern needs to transition immediately.
@@ -224,7 +239,7 @@ export class SequencerEngine {
 
   stop() {
     if (this.isPlaying) {
-      this.isPlaying = false;
+      this.resetPlaybackState();
       // Callbacks to React are fired by the AudioEngine onStop handler
       this.audioEngine.stop();
     }
@@ -238,7 +253,7 @@ export class SequencerEngine {
     }
   }
 
-  async loadPattern(patternIndex: number) {
+  loadPattern(patternIndex: number) {
     if (patternIndex >= 0 && patternIndex < this.patterns.length) {
       const newPattern = this.patterns[patternIndex];
       if (newPattern) {
@@ -255,8 +270,8 @@ export class SequencerEngine {
           // Just update the pattern instead of restarting
           this.audioEngine.setPattern(
             newPattern.instruments,
-            newPattern.bassline!,
-            newPattern.instruments[0]?.sequence.length || 16
+            newPattern.bassline,
+            this.getPatternLength(newPattern)
           );
         }
       } else {
@@ -266,15 +281,15 @@ export class SequencerEngine {
   }
 
   // Method to reload the current pattern during playback (useful for updating mute/solo states)
-  async reloadCurrentPattern(updatedPattern?: Pattern) {
+  reloadCurrentPattern(updatedPattern?: Pattern) {
     const patternToReload = updatedPattern || this.patterns[this.currentPatternIndex];
 
     if (patternToReload && this.isPlaying) {
       // Use setPattern to avoid restarting the engine
       this.audioEngine.setPattern(
         patternToReload.instruments,
-        patternToReload.bassline!,
-        patternToReload.instruments[0]?.sequence.length || 16
+        patternToReload.bassline,
+        this.getPatternLength(patternToReload)
       );
     }
   }

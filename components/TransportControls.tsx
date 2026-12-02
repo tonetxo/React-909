@@ -95,10 +95,10 @@ const TransportControls: React.FC<TransportControlsProps> = React.memo(({
       <button
         onClick={onPlayToggle}
         className="row-span-3 px-6 py-3 bg-yellow-500 text-gray-900 font-bold rounded-md hover:bg-yellow-400 transition-colors duration-200 flex items-center justify-center space-x-2 shadow-lg h-full"
-        aria-label={isPlaying ? 'Stop' : 'Play'}
+        aria-label={isPlaying ? 'Parar' : 'Reproducir'}
       >
         {isPlaying ? <StopIcon /> : <PlayIcon />}
-        <span>{isPlaying ? 'Stop' : 'Play'}</span>
+        <span>{isPlaying ? 'Parar' : 'Reproducir'}</span>
       </button>
 
       <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3">
@@ -144,7 +144,7 @@ const TransportControls: React.FC<TransportControlsProps> = React.memo(({
       </div>
 
       <div className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3">
-        <label htmlFor="time-signature" className="text-gray-300 font-medium w-16 text-right">Time Sig</label>
+        <label htmlFor="time-signature" className="text-gray-300 font-medium w-16 text-right">Compás</label>
         <select
           id="time-signature"
           value={timeSignature.join(',')}

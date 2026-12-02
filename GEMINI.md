@@ -8,13 +8,15 @@ La arquitectura se basa en un patrón de Singleton para el motor de audio (Audio
 
 2. Arquitectura de Audio y Secuenciación
 
-    services/audioService.ts: El núcleo de la aplicación. Gestiona el AudioContext, la carga de worklets, el enrutamiento de buses (drums, bass, efectos) y la programación de eventos (scheduling) usando un sistema de lookahead.
+    services/audioService.ts: El núcleo de la aplicación (AudioEngine). Gestiona el AudioContext, la carga del AudioWorklet del vocoder, el enrutamiento de buses (drums, bass, efectos) y la programación de eventos (audio + reloj MIDI) usando un sistema de lookahead y cálculo de duración con swing (computeStepDuration).
 
-    sequencer/SequencerEngine.ts: Puente entre el estado de React (patrones, canciones) y el motor de audio.
+    sequencer/SequencerEngine.ts: Puente entre el estado de React (patrones, canciones) y AudioEngine, con soporte para inyección de dependencias en tests.
 
-    services/synthesis.ts: Generación de sonido mediante osciladores y ruido (sin samples) para la batería y el bajo.
+    hooks/: Hooks personalizados de React (useProjectState.ts, useVocoder.ts, useToast.ts) para separar dominio, entrada de notas/micrófono y notificaciones de la coordinación de UI en App.tsx.
 
-    services/vocoder-processor*.ts: Implementación dual de un vocoder (versión original y nueva) procesando entrada de micrófono en tiempo real mediante AudioWorklet.
+    services/synthesis.ts: Generación de sonido mediante osciladores y buffer de ruido compartido (sin samples externos) para la batería y el bajo (BasslineSynth).
+
+    services/vocoder-processor.js: Implementación del vocoder de 24 bandas procesando entrada de micrófono en tiempo real mediante AudioWorklet (carrier externo o sintetizador polifónico interno).
 
 3. ÁREA CRÍTICA: Sincronización MIDI (MIDI Clock)
 
@@ -22,35 +24,33 @@ Esta es la parte más sensible del código y requiere una revisión exhaustiva. 
 
 Flujo de la Sincronización:
 
-    Generación de Pulsos: services/clock-processor.ts (AudioWorklet) actúa como la fuente de verdad temporal. Calcula el tiempo absoluto de cada tick (24 PPQ) inmune a la latencia del hilo principal.
+    Generación de Pulsos: AudioEngine (services/audioService.ts) calcula el tiempo absoluto de cada paso y deriva 6 ticks MIDI por semicorchea (24 PPQ) usando anclas temporales (anchorAudioTime / anchorPerfTime) para evitar deriva respecto al reloj de audio.
 
-    Comunicación Worklet -> Main: El worklet envía mensajes al hilo principal ligeramente antes de que ocurran (lookahead).
+    Compensación de Latencia: Se compensa con audioContext.outputLatency + window.MIDI_LATENCY_OFFSET antes de programar los mensajes en el hilo principal.
 
-    Envío MIDI: services/MidiService.ts recibe estos mensajes.
+    Envío MIDI: services/MidiService.ts recibe estos timestamps y llama a midiOutput.send() con DOMHighResTimeStamp para evitar el jitter del hilo principal, gestionando además hot-plug de puertos y entrada de notas MIDI.
 
-        Reciente Mejora: Se ha implementado el uso de timestamp preciso para midiOutput.send(), evitando el jitter del hilo principal.
-
-        Compensación: Se ha añadido lógica para compensar la latencia en arranques y cambios de tempo.
-
-    Esclavo Electron (Testing): electron-slave.js contiene una implementación de un esclavo MIDI usando easymidi (Node.js) para validar la estabilidad del reloj generado por la app.
+    Esclavo Electron (Testing): electron-slave.js (ESM) contiene una implementación de un esclavo MIDI usando easymidi (Node.js) para validar la estabilidad del reloj generado por la app.
 
 Puntos específicos a revisar en MIDI:
 
-    Condiciones de carrera en start/stop dentro de clock-processor.ts.
+    Condiciones de carrera en start/stop y limpieza de timers pendientes dentro de services/audioService.ts.
 
-    La lógica de reset de syncOriginTime y ticksGenerated.
+    La precisión y estabilidad de las anclas anchorAudioTime / anchorPerfTime y la transición entre patrones (queuePattern / setStopAtEndOfPattern).
 
-    La precisión de la conversión de tiempo (audioContext.getOutputTimestamp) en audioService.ts.
-
-    Posibles bucles de retroalimentación (feedback loops) detectados en MidiPortSelector.ts.
+    Hot-plug y sincronización de selección de puertos entre services/MidiService.ts y components/MidiPortSelector.tsx.
 
 4. Estructura de Archivos Clave
 
-    services/clock-processor.ts: CRÍTICO. Lógica del reloj de alta precisión.
+    services/audioService.ts: CRÍTICO. Lógica de scheduling, reloj MIDI y gestión del ciclo de vida del audio.
 
-    services/audioService.ts: CRÍTICO. Lógica de scheduling y gestión del ciclo de vida del audio.
+    services/MidiService.ts: Interfaz con la Web MIDI API (salidas de reloj y entradas de notas).
 
-    services/MidiService.ts: Interfaz con la Web MIDI API.
+    sequencer/SequencerEngine.ts: Máquina de estados de reproducción y Song Mode.
+
+    services/synthesis.ts: Síntesis de batería y bajo (incluye lógica de Slide y Tie en BasslineSynth).
+
+    services/vocoder-processor.js: AudioWorklet del vocoder.
 
     components/BasslineSequencer.tsx: Lógica de UI para la línea de bajo (incluye slide/tie).
 
@@ -58,10 +58,10 @@ Puntos específicos a revisar en MIDI:
 
 5. Problemas Conocidos / Historial Reciente
 
-    Se han realizado correcciones para evitar que el reloj se acelere al inicio.
+    Se eliminó el antiguo clock-processor y se unificó el scheduling audio+MIDI en AudioEngine usando anclas temporales absolutas.
 
-    Se implementaron comandos atómicos para el AudioWorklet para evitar desincronización al cambiar el tempo.
+    Se añadieron guardas de concurrencia en start()/toggleVocoder(), validación estricta en projectIO.ts y tipado TypeScript strict.
 
-    El bajo implementa lógica de "Slide" y "Tie" que interactúa directamente con los nodos de audio (playScheduledBasslineNote en synthesis.ts).
+    El bajo implementa lógica de "Slide" y "Tie" que interactúa directamente con los nodos de audio (BasslineSynth.playNote en synthesis.ts).
 
 Instrucción para el Asistente: Por favor, analiza los archivos proporcionados basándote en este contexto. Identifica posibles condiciones de carrera, imprecisiones temporales en el código del reloj, o malas prácticas en la gestión de memoria de los nodos de audio. Si encuentras lógica en validate-sync-fixes.sh que no coincida con el código actual, señálalo.

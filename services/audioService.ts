@@ -1,9 +1,20 @@
-import { Velocity, InstrumentParams, BasslineStep, BasslineParams, VocoderParams, Instrument, BasslinePattern } from '../types';
+import { Velocity, InstrumentParams, BasslineStep, BasslineParams, VocoderParams, Instrument, BasslinePattern, MasterEffectsParams } from '../types';
+import { INITIAL_MASTER_PARAMS } from '../constants';
 import { playInstrument, BasslineSynth } from './synthesis';
 import { MidiService } from './MidiService';
 import { NoteMessage } from './noteInput';
+import { logger } from './logger';
 
 type StepCallback = (step: number) => void;
+
+export const computeStepDuration = (tempo: number, swing: number, stepIndex: number): number => {
+    const stepDuration = 60.0 / tempo / 4.0;
+    if (swing <= 0) return stepDuration;
+    const swingAmount = Math.pow(swing / 100, 2) * 0.5;
+    return stepIndex % 2 === 0
+        ? stepDuration * (1 + swingAmount)
+        : Math.max(0.001, stepDuration * (1 - swingAmount));
+};
 
 interface ChannelStrip {
     input: GainNode;
@@ -13,9 +24,32 @@ interface ChannelStrip {
     flangerSend: GainNode;
 }
 
+const createSoftClipCurve = (): Float32Array<ArrayBuffer> => {
+    const samples = 2048;
+    const curve = new Float32Array(samples);
+    const norm = Math.tanh(1.5);
+    for (let i = 0; i < samples; i++) {
+        const x = (i * 2) / (samples - 1) - 1;
+        curve[i] = Math.tanh(x * 1.5) / norm;
+    }
+    return curve;
+};
+
 export class AudioEngine {
     private audioContext: AudioContext | null = null;
     private masterGain: GainNode | null = null;
+    private masterInput: GainNode | null = null;
+    private masterHighpass: BiquadFilterNode | null = null;
+    private masterCompressor: DynamicsCompressorNode | null = null;
+    private masterCompMakeup: GainNode | null = null;
+    private masterDriveInput: GainNode | null = null;
+    private masterSoftClipper: WaveShaperNode | null = null;
+    private masterDriveOutput: GainNode | null = null;
+    private masterLimiter: DynamicsCompressorNode | null = null;
+    private bassSidechainGain: GainNode | null = null;
+    private vocoderSidechainGain: GainNode | null = null;
+    private softClipCurve: Float32Array<ArrayBuffer> | null = null;
+    private masterParams: MasterEffectsParams = { ...INITIAL_MASTER_PARAMS };
     private isInitialized = false;
     private initializationPromise: Promise<void> | null = null;
 
@@ -51,6 +85,9 @@ export class AudioEngine {
     private micSource: MediaStreamAudioSourceNode | null = null;
     private micAnalyser: AnalyserNode | null = null;
     private visualizerFrameId: number | null = null;
+    private visualizerCanvas: HTMLCanvasElement | null = null;
+    private visualizerData: Uint8Array<ArrayBuffer> | null = null;
+    private vocoderRequestId = 0;
 
     private channelStrips = new Map<string, ChannelStrip>();
 
@@ -60,6 +97,9 @@ export class AudioEngine {
     private midiService: MidiService;
 
     private isRunning: boolean = false;
+    private isStarting: boolean = false;
+    private startRequestId: number = 0;
+    private pendingStepTimers = new Set<number>();
     private currentStep: number = 0;
     private tempo: number = 120;
     private swing: number = 0;
@@ -85,15 +125,151 @@ export class AudioEngine {
     private anchorAudioTime: number = 0;
     private anchorPerfTime: number = 0;
 
-    constructor() {
-        this.midiService = new MidiService();
-        this.basslineSynth = new BasslineSynth();
+    constructor(
+        midiService: MidiService = new MidiService(),
+        basslineSynth: BasslineSynth = new BasslineSynth()
+    ) {
+        this.midiService = midiService;
+        this.basslineSynth = basslineSynth;
     }
 
     public setMasterVolume(value: number) {
         if (this.masterGain && this.audioContext) {
             this.masterGain.gain.setTargetAtTime(value, this.audioContext.currentTime, 0.02);
         }
+    }
+
+    public updateMasterParams(params: MasterEffectsParams) {
+        this.masterParams = { ...params };
+        this.applyMasterParams();
+    }
+
+    private applyMasterParams() {
+        if (!this.audioContext) return;
+        const now = this.audioContext.currentTime;
+        const params = this.masterParams;
+
+        if (this.masterCompressor && this.masterCompMakeup) {
+            if (!params.enabled || params.compression <= 0.001) {
+                this.masterCompressor.threshold.setTargetAtTime(0, now, 0.01);
+                this.masterCompressor.knee.setTargetAtTime(0, now, 0.01);
+                this.masterCompressor.ratio.setTargetAtTime(1, now, 0.01);
+                this.masterCompMakeup.gain.setTargetAtTime(1, now, 0.01);
+            } else {
+                const c = params.compression;
+                this.masterCompressor.threshold.setTargetAtTime(-4 - c * 22, now, 0.01);
+                this.masterCompressor.knee.setTargetAtTime(12, now, 0.01);
+                this.masterCompressor.ratio.setTargetAtTime(1 + c * 7, now, 0.01);
+                this.masterCompressor.attack.setTargetAtTime(0.01, now, 0.01);
+                this.masterCompressor.release.setTargetAtTime(0.12, now, 0.01);
+                this.masterCompMakeup.gain.setTargetAtTime(1 + c * 0.45, now, 0.01);
+            }
+        }
+
+        if (this.masterDriveInput && this.masterSoftClipper && this.masterDriveOutput) {
+            if (!params.enabled || params.drive <= 0.001) {
+                this.masterSoftClipper.curve = null;
+                this.masterDriveInput.gain.setTargetAtTime(1, now, 0.01);
+                this.masterDriveOutput.gain.setTargetAtTime(1, now, 0.01);
+            } else {
+                const d = params.drive;
+                if (!this.softClipCurve) {
+                    this.softClipCurve = createSoftClipCurve();
+                }
+                this.masterSoftClipper.curve = this.softClipCurve;
+                this.masterDriveInput.gain.setTargetAtTime(1 + d * 3, now, 0.01);
+                this.masterDriveOutput.gain.setTargetAtTime(1 / (1 + d * 0.65), now, 0.01);
+            }
+        }
+
+        if (this.masterLimiter) {
+            if (!params.enabled || !params.limiter) {
+                this.masterLimiter.threshold.setTargetAtTime(0, now, 0.01);
+                this.masterLimiter.knee.setTargetAtTime(0, now, 0.01);
+                this.masterLimiter.ratio.setTargetAtTime(1, now, 0.01);
+            } else {
+                this.masterLimiter.threshold.setTargetAtTime(-1, now, 0.01);
+                this.masterLimiter.knee.setTargetAtTime(0, now, 0.01);
+                this.masterLimiter.ratio.setTargetAtTime(20, now, 0.01);
+                this.masterLimiter.attack.setTargetAtTime(0.001, now, 0.01);
+                this.masterLimiter.release.setTargetAtTime(0.05, now, 0.01);
+            }
+        }
+
+        const sidechainOff = !params.enabled || params.sidechain <= 0.001;
+        if (this.bassSidechainGain && (sidechainOff || params.sidechainTarget === 'vocoder')) {
+            this.bassSidechainGain.gain.cancelScheduledValues(now);
+            this.bassSidechainGain.gain.setTargetAtTime(1, now, 0.02);
+        }
+        if (this.vocoderSidechainGain && (sidechainOff || params.sidechainTarget === 'bass')) {
+            this.vocoderSidechainGain.gain.cancelScheduledValues(now);
+            this.vocoderSidechainGain.gain.setTargetAtTime(1, now, 0.02);
+        }
+    }
+
+    private triggerSidechain(time: number, kickVelocity: Velocity) {
+        if (!this.audioContext || !this.masterParams.enabled || this.masterParams.sidechain <= 0.001) {
+            return;
+        }
+        const velNorm = Math.min(1, Math.max(0, kickVelocity / 5));
+        const depth = this.masterParams.sidechain * (0.4 + 0.6 * velNorm);
+        const minGain = Math.max(0.05, 1 - depth);
+        const stepDuration = 60.0 / this.tempo / 4.0;
+        const releaseConst = Math.min(0.22, Math.max(0.04, stepDuration * 0.6));
+
+        const duck = (node: GainNode | null) => {
+            if (!node) return;
+            node.gain.cancelScheduledValues(time);
+            node.gain.setTargetAtTime(minGain, time, 0.004);
+            node.gain.setTargetAtTime(1, time + 0.025, releaseConst);
+        };
+
+        const target = this.masterParams.sidechainTarget;
+        if (target === 'bass' || target === 'both') {
+            duck(this.bassSidechainGain);
+        }
+        if (target === 'vocoder' || target === 'both') {
+            duck(this.vocoderSidechainGain);
+        }
+    }
+
+    private setupMasterChain(context: AudioContext) {
+        this.masterInput = context.createGain();
+        this.bassSidechainGain = context.createGain();
+        this.vocoderSidechainGain = context.createGain();
+        this.bassSidechainGain.connect(this.masterInput);
+        this.vocoderSidechainGain.connect(this.masterInput);
+
+        this.masterHighpass = context.createBiquadFilter();
+        this.masterHighpass.type = 'highpass';
+        this.masterHighpass.frequency.value = 28;
+        this.masterHighpass.Q.value = 0.707;
+
+        this.masterCompressor = context.createDynamicsCompressor();
+        this.masterCompMakeup = context.createGain();
+
+        this.masterDriveInput = context.createGain();
+        this.masterSoftClipper = context.createWaveShaper();
+        this.masterSoftClipper.oversample = '2x';
+        this.masterDriveOutput = context.createGain();
+
+        this.masterLimiter = context.createDynamicsCompressor();
+
+        this.masterGain = context.createGain();
+        this.masterGain.gain.value = 0.7;
+
+        this.masterInput.connect(this.masterHighpass);
+        this.masterHighpass.connect(this.masterCompressor);
+        this.masterCompressor.connect(this.masterCompMakeup);
+        this.masterCompMakeup.connect(this.masterDriveInput);
+        this.masterDriveInput.connect(this.masterSoftClipper);
+        this.masterSoftClipper.connect(this.masterDriveOutput);
+        this.masterDriveOutput.connect(this.masterLimiter);
+        this.masterLimiter.connect(this.masterGain);
+        this.masterGain.connect(context.destination);
+
+        this.softClipCurve = createSoftClipCurve();
+        this.applyMasterParams();
     }
 
     public async ensureAudioInitialized(): Promise<AudioContext> {
@@ -128,45 +304,50 @@ export class AudioEngine {
         if (this.initializationPromise) return this.initializationPromise;
 
         this.initializationPromise = (async () => {
-            this.audioContext = new (window.AudioContext || (window as any).webkitAudioContext)({
-                latencyHint: 'interactive',
-            });
+            try {
+                this.audioContext = new (window.AudioContext || (window as any).webkitAudioContext)({
+                    latencyHint: 'interactive',
+                });
 
-            this.masterGain = this.audioContext.createGain();
-            this.masterGain.gain.value = 0.7;
-            this.masterGain.connect(this.audioContext.destination);
+                this.setupMasterChain(this.audioContext);
 
-            await this.setupEffects();
+                await this.setupEffects();
 
-            this.drumBus = this.audioContext.createGain();
-            this.drumBus.gain.value = 1.5;
-            this.bassBus = this.audioContext.createGain();
-            this.bassBus.gain.value = 1.0;
+                this.drumBus = this.audioContext.createGain();
+                this.drumBus.gain.value = 1.5;
+                this.bassBus = this.audioContext.createGain();
+                this.bassBus.gain.value = 1.0;
 
-            if (this.masterGain) {
-                this.drumBus.connect(this.masterGain);
-                this.bassBus.connect(this.masterGain);
-            }
-
-            const instrumentIds = ['kick', 'snare', 'clap', 'low_tom', 'mid_tom', 'hi_tom', 'hihat', 'openhat'];
-            instrumentIds.forEach(id => {
-                if (this.audioContext) {
-                    const channel = this.createChannelStrip(this.audioContext);
-                    this.channelStrips.set(id, channel);
-                    if (this.drumBus) channel.dry.connect(this.drumBus);
+                if (this.masterInput) {
+                    this.drumBus.connect(this.masterInput);
                 }
-            });
+                if (this.bassSidechainGain) {
+                    this.bassBus.connect(this.bassSidechainGain);
+                }
 
-            if (this.audioContext) {
-                const bassChannel = this.createChannelStrip(this.audioContext);
-                this.channelStrips.set('bassline', bassChannel);
-                if (this.bassBus) bassChannel.dry.connect(this.bassBus);
+                const instrumentIds = ['kick', 'snare', 'clap', 'low_tom', 'mid_tom', 'hi_tom', 'hihat', 'openhat'];
+                instrumentIds.forEach(id => {
+                    if (this.audioContext) {
+                        const channel = this.createChannelStrip(this.audioContext);
+                        this.channelStrips.set(id, channel);
+                        if (this.drumBus) channel.dry.connect(this.drumBus);
+                    }
+                });
+
+                if (this.audioContext) {
+                    const bassChannel = this.createChannelStrip(this.audioContext);
+                    this.channelStrips.set('bassline', bassChannel);
+                    if (this.bassBus) bassChannel.dry.connect(this.bassBus);
+                }
+
+                await this.initVocoderWorklets();
+                await this.resumeAudioContext();
+
+                this.isInitialized = true;
+            } catch (err) {
+                this.initializationPromise = null;
+                throw err;
             }
-
-            await this.initVocoderWorklets();
-            await this.resumeAudioContext();
-
-            this.isInitialized = true;
         })();
 
         return this.initializationPromise;
@@ -205,20 +386,20 @@ export class AudioEngine {
             this.bassCarrierGain.connect(this.vocoderWorkletNode, 0, 1);
             this.applyVocoderParams();
 
-            console.log("Vocoder AudioWorklet initialized.");
+            logger.debug("Vocoder AudioWorklet initialized.");
         } catch (e) {
-            console.error("Error loading vocoder AudioWorklet:", e);
+            logger.error("Error loading vocoder AudioWorklet:", e);
         }
     }
 
     private setupEffects = async () => {
-        if (!this.audioContext || !this.masterGain) return;
+        if (!this.audioContext || !this.masterInput) return;
 
         this.reverbNode = this.audioContext.createConvolver();
         const reverbGain = this.audioContext.createGain();
         reverbGain.gain.value = 1.5;
         this.reverbNode.connect(reverbGain);
-        reverbGain.connect(this.masterGain);
+        reverbGain.connect(this.masterInput);
         const impulse = await this.generateImpulseResponse();
         this.reverbNode.buffer = impulse;
 
@@ -227,7 +408,7 @@ export class AudioEngine {
         this.delayFeedback.gain.value = 0.4;
         this.delayNode.connect(this.delayFeedback);
         this.delayFeedback.connect(this.delayNode);
-        this.delayNode.connect(this.masterGain);
+        this.delayNode.connect(this.masterInput);
         this.delayNode.delayTime.value = 0.375;
 
         this.flangerNode = this.audioContext.createDelay(0.01);
@@ -244,7 +425,7 @@ export class AudioEngine {
         this.flangerFeedback.connect(this.flangerNode);
         this.flangerLFO.connect(this.flangerDepth);
         this.flangerDepth.connect(this.flangerNode.delayTime);
-        this.flangerNode.connect(this.masterGain);
+        this.flangerNode.connect(this.masterInput);
         this.flangerLFO.start();
     }
 
@@ -280,7 +461,11 @@ export class AudioEngine {
         channel.delaySend.gain.setTargetAtTime(params.delaySend ?? 0, now, 0.01);
         channel.flangerSend.gain.setTargetAtTime(params.flangerSend ?? 0, now, 0.01);
 
-        playInstrument(this.audioContext, now, instrumentId, velocity, params, volume, channel);
+        if (instrumentId === 'kick' && velocity > 0) {
+            this.triggerSidechain(now, velocity);
+        }
+
+        playInstrument(this.audioContext, now, instrumentId, velocity, params, channel);
     }
 
     public playBasslineNote(
@@ -312,12 +497,27 @@ export class AudioEngine {
     public stopAllSounds() {
         if (!this.isInitialized || !this.audioContext) return;
         this.basslineSynth.stop(this.audioContext);
+        const now = this.audioContext.currentTime;
+        if (this.bassSidechainGain) {
+            this.bassSidechainGain.gain.cancelScheduledValues(now);
+            this.bassSidechainGain.gain.setTargetAtTime(1, now, 0.02);
+        }
+        if (this.vocoderSidechainGain) {
+            this.vocoderSidechainGain.gain.cancelScheduledValues(now);
+            this.vocoderSidechainGain.gain.setTargetAtTime(1, now, 0.02);
+        }
     }
 
     public toggleVocoder = async (enabled: boolean) => {
-        await this.ensureAudioInitialized();
+        const requestId = ++this.vocoderRequestId;
+        const context = await this.ensureAudioInitialized();
+        if (requestId !== this.vocoderRequestId) return;
+
         if (!this.vocoderWorkletNode) {
-            console.error("Vocoder not available.");
+            logger.error("Vocoder not available.");
+            if (enabled) {
+                throw new Error('Vocoder AudioWorklet not available');
+            }
             return;
         }
 
@@ -328,29 +528,47 @@ export class AudioEngine {
                     // Noise suppression adds latency and smears the voice; the vocoder has its own noise gate
                     audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false }
                 });
+                if (requestId !== this.vocoderRequestId) {
+                    stream.getTracks().forEach(t => t.stop());
+                    return;
+                }
                 this.micStream = stream;
-                this.micSource = this.audioContext.createMediaStreamSource(this.micStream);
-                this.micAnalyser = this.audioContext.createAnalyser();
+                this.micSource = context.createMediaStreamSource(this.micStream);
+                this.micAnalyser = context.createAnalyser();
                 this.micAnalyser.fftSize = 256;
 
                 this.micSource.connect(this.vocoderWorkletNode);
-                this.vocoderWorkletNode.connect(this.masterGain!);
+                this.vocoderWorkletNode.connect(this.vocoderSidechainGain!);
                 this.micSource.connect(this.micAnalyser);
 
                 this.vocoderEnabled = true;
+                if (this.visualizerCanvas) {
+                    this.startMicVisualizer(this.visualizerCanvas);
+                }
             } catch (err) {
-                console.error('Mic access denied:', err);
+                logger.error('Mic access denied:', err);
                 throw err;
             }
         } else {
             if (this.micSource) this.micSource.disconnect();
-            if (this.vocoderWorkletNode && this.masterGain) this.vocoderWorkletNode.disconnect(this.masterGain);
+            if (this.vocoderWorkletNode && this.vocoderSidechainGain) {
+                try {
+                    this.vocoderWorkletNode.disconnect(this.vocoderSidechainGain);
+                } catch {
+                    // Ignore if already disconnected
+                }
+            }
             if (this.micStream) this.micStream.getTracks().forEach(t => t.stop());
 
             this.micStream = null;
             this.micSource = null;
             this.micAnalyser = null;
             this.vocoderEnabled = false;
+            this.cancelVisualizerFrame();
+            if (this.visualizerCanvas) {
+                const ctx = this.visualizerCanvas.getContext('2d');
+                ctx?.clearRect(0, 0, this.visualizerCanvas.width, this.visualizerCanvas.height);
+            }
         }
     };
 
@@ -411,27 +629,45 @@ export class AudioEngine {
         gate.setTargetAtTime(open ? 1 : 0, now, open ? 0.003 : 0.03);
     }
 
+    private cancelVisualizerFrame() {
+        if (this.visualizerFrameId !== null) {
+            cancelAnimationFrame(this.visualizerFrameId);
+            this.visualizerFrameId = null;
+        }
+    }
+
     public startMicVisualizer(canvas: HTMLCanvasElement) {
+        this.visualizerCanvas = canvas;
+        this.cancelVisualizerFrame();
+
         const canvasCtx = canvas.getContext('2d');
         if (!canvasCtx) return;
 
+        if (!this.vocoderEnabled || !this.micAnalyser) {
+            canvasCtx.clearRect(0, 0, canvas.width, canvas.height);
+            return;
+        }
+
+        const bufferLength = this.micAnalyser.frequencyBinCount;
+        if (!this.visualizerData || this.visualizerData.length !== bufferLength) {
+            this.visualizerData = new Uint8Array(bufferLength);
+        }
+
         const draw = () => {
-            if (!this.vocoderEnabled || !this.micAnalyser) {
+            if (!this.vocoderEnabled || !this.micAnalyser || !this.visualizerData) {
                 canvasCtx.clearRect(0, 0, canvas.width, canvas.height);
-                this.visualizerFrameId = requestAnimationFrame(draw);
+                this.visualizerFrameId = null;
                 return;
             }
 
-            const bufferLength = this.micAnalyser.frequencyBinCount;
-            const dataArray = new Uint8Array(bufferLength);
-            this.micAnalyser.getByteTimeDomainData(dataArray);
+            this.micAnalyser.getByteTimeDomainData(this.visualizerData);
 
             canvasCtx.fillStyle = 'rgb(17 24 39)';
             canvasCtx.fillRect(0, 0, canvas.width, canvas.height);
 
             let sum = 0;
             for (let i = 0; i < bufferLength; i++) {
-                const v = (dataArray[i] - 128) / 128.0;
+                const v = (this.visualizerData[i] - 128) / 128.0;
                 sum += v * v;
             }
             const rms = Math.sqrt(sum / bufferLength);
@@ -446,10 +682,8 @@ export class AudioEngine {
     }
 
     public stopMicVisualizer() {
-        if (this.visualizerFrameId) {
-            cancelAnimationFrame(this.visualizerFrameId);
-            this.visualizerFrameId = null;
-        }
+        this.visualizerCanvas = null;
+        this.cancelVisualizerFrame();
     }
 
     public setStepCallback(callback: StepCallback) {
@@ -483,7 +717,7 @@ export class AudioEngine {
         return (this.audioContext?.outputLatency || 0.0) + manualOffset;
     }
 
-    public setPattern(instruments: Instrument[], bassline: BasslinePattern, stepsPerSequence: number) {
+    public setPattern(instruments: Instrument[], bassline: BasslinePattern | null, stepsPerSequence: number) {
         this.instruments = instruments;
         this.basslinePattern = bassline;
         this.stepsPerSequence = stepsPerSequence;
@@ -516,53 +750,63 @@ export class AudioEngine {
         basslinePattern: BasslinePattern | null,
         stepsPerSequence: number,
     ) {
-        await this.ensureAudioInitialized();
-        if (!this.audioContext) return;
+        if (this.isRunning || this.isStarting) return;
+        this.isStarting = true;
+        const requestId = ++this.startRequestId;
 
-        if (this.isRunning) return;
+        try {
+            await this.ensureAudioInitialized();
+            if (!this.audioContext || requestId !== this.startRequestId) return;
 
-        // Reset queue state on start to ensure fresh playback
-        this.nextPattern = null;
-        this.stopAtEndOfPattern = false;
+            // Reset queue state on start to ensure fresh playback
+            this.nextPattern = null;
+            this.stopAtEndOfPattern = false;
 
-        this.isRunning = true;
-        this.tempo = tempo;
-        this.swing = swing;
-        this.setPattern(instruments, basslinePattern, stepsPerSequence);
+            this.isRunning = true;
+            this.tempo = tempo;
+            this.swing = swing;
+            this.setPattern(instruments, basslinePattern, stepsPerSequence);
 
-        // Use a safe offset for stability
-        const startOffset = 0.25;
-        const startTime = this.audioContext.currentTime + startOffset;
+            // Use a safe offset for stability
+            const startOffset = 0.25;
+            const startTime = this.audioContext.currentTime + startOffset;
 
-        // Establish timing anchors for Absolute Drift Correction
-        // SIMPLIFIED: Use current performance.now() and audio.currentTime relationship directly
-        // This avoids jitter from getOutputTimestamp() implementations in some environments
-        const nowPerf = performance.now();
-        const nowAudio = this.audioContext.currentTime;
+            // Establish timing anchors for Absolute Drift Correction
+            // SIMPLIFIED: Use current performance.now() and audio.currentTime relationship directly
+            // This avoids jitter from getOutputTimestamp() implementations in some environments
+            const nowPerf = performance.now();
+            const nowAudio = this.audioContext.currentTime;
 
-        // Anchor: When audio reaches startTime, performance time will be:
-        this.anchorPerfTime = nowPerf + ((startTime - nowAudio) * 1000);
-        this.anchorAudioTime = startTime;
+            // Anchor: When audio reaches startTime, performance time will be:
+            this.anchorPerfTime = nowPerf + ((startTime - nowAudio) * 1000);
+            this.anchorAudioTime = startTime;
 
-        // Calculate MIDI Start time with latency compensation
-        const outputLatency = this.getMidiLatency();
+            // Calculate MIDI Start time with latency compensation
+            const outputLatency = this.getMidiLatency();
 
-        // MIDI Start should happen when audio starts physically exiting the device
-        const midiStartTime = this.anchorPerfTime + (outputLatency * 1000);
+            // MIDI Start should happen when audio starts physically exiting the device
+            const midiStartTime = this.anchorPerfTime + (outputLatency * 1000);
 
-        // Send Start 1ms before
-        this.midiService.sendStart(midiStartTime - 1.0);
+            // Send Start 1ms before
+            this.midiService.sendStart(midiStartTime - 1.0);
 
-        this.nextStepTime = startTime;
-        this.scheduleNextSteps();
+            this.nextStepTime = startTime;
+            this.scheduleNextSteps();
+        } finally {
+            this.isStarting = false;
+        }
     }
 
     public stop(midiStopTime?: number) {
+        this.startRequestId++;
+        this.isStarting = false;
         this.isRunning = false;
         if (this.lookaheadTimerId !== null) {
             clearTimeout(this.lookaheadTimerId);
             this.lookaheadTimerId = null;
         }
+        this.pendingStepTimers.forEach(timerId => clearTimeout(timerId));
+        this.pendingStepTimers.clear();
 
         this.stopAllSounds();
         this.midiService.sendStop(midiStopTime);
@@ -594,26 +838,20 @@ export class AudioEngine {
     private scheduleNextSteps() {
         if (!this.isRunning || !this.audioContext) return;
 
-        const stepDuration = 60.0 / this.tempo / 4.0;
         const currentPlayTime = this.audioContext.currentTime;
 
         const outputLatency = this.getMidiLatency();
 
         while (this.nextStepTime < currentPlayTime + this.scheduleAheadTime) {
-            // Calculate swing for this step
-            let currentStepDuration = stepDuration;
-            if (this.swing > 0) {
-                const swingAmount = Math.pow(this.swing / 100, 2) * 0.5;
-                if (this.currentStep % 2 === 0) {
-                    currentStepDuration = stepDuration * (1 + swingAmount); // Lengthen downbeat
-                } else {
-                    currentStepDuration = Math.max(0.001, stepDuration * (1 - swingAmount)); // Shorten off-beat
-                }
-            }
+            const currentStepDuration = computeStepDuration(this.tempo, this.swing, this.currentStep);
 
             // Schedule Audio - Safety check: Don't play if time is too close to now
             if (this.nextStepTime >= currentPlayTime - 0.02) {
                 this.playStepAtTime(this.currentStep, this.nextStepTime);
+            } else {
+                logger.warn(
+                    `Audio scheduler late by ${((currentPlayTime - this.nextStepTime) * 1000).toFixed(1)}ms; skipped step ${this.currentStep}`
+                );
             }
 
             // Schedule MIDI Clock (6 ticks per 16th note step)
@@ -635,11 +873,13 @@ export class AudioEngine {
             const callbackTime = this.nextStepTime - this.audioContext.currentTime;
             const stepToNotify = this.currentStep; // Capture current value for closure
             if (callbackTime > 0) {
-                setTimeout(() => {
+                const timerId = window.setTimeout(() => {
+                    this.pendingStepTimers.delete(timerId);
                     if (this.stepCallback && this.isRunning) {
                         this.stepCallback(stepToNotify);
                     }
                 }, callbackTime * 1000);
+                this.pendingStepTimers.add(timerId);
             } else if (this.stepCallback && this.isRunning) {
                 this.stepCallback(stepToNotify);
             }
@@ -706,6 +946,29 @@ export class AudioEngine {
 
     public destroy() {
         this.stop();
+        this.stopMicVisualizer();
+        this.vocoderRequestId++;
+        if (this.micSource) this.micSource.disconnect();
+        if (this.micStream) this.micStream.getTracks().forEach(t => t.stop());
+        this.micStream = null;
+        this.micSource = null;
+        this.micAnalyser = null;
+        this.vocoderEnabled = false;
+        this.midiService.destroy();
+        if (this.flangerLFO) {
+            try {
+                this.flangerLFO.stop();
+            } catch {
+                // Ignore if not started or already stopped
+            }
+            this.flangerLFO.disconnect();
+        }
+        if (this.audioContext && this.audioContext.state !== 'closed') {
+            void this.audioContext.close();
+        }
+        this.audioContext = null;
+        this.isInitialized = false;
+        this.initializationPromise = null;
     }
 }
 

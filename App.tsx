@@ -7,113 +7,120 @@ import SongSequencer from './components/SongSequencer';
 import BasslineSequencer from './components/BasslineSequencer';
 import VocoderControls from './components/VocoderControls';
 import MidiPortSelector from './components/MidiPortSelector';
-import { Velocity, InstrumentParams, Pattern, ProjectData, BasslineParams, Waveform, VocoderParams, TimeSignature } from './types';
-import { INITIAL_VOCODER_PARAMS, SYNTH_PITCH_MIN, SYNTH_PITCH_MAX, MAX_SYNTH_VOICES } from './constants';
+import AiGeneratorControls from './components/AiGeneratorControls';
+import MasterControls from './components/MasterControls';
+import Toast from './components/Toast';
+import { Pattern, ProjectData, MasterEffectsParams } from './types';
+import { INITIAL_MASTER_PARAMS } from './constants';
+import { MASTER_STORAGE_KEY, parseMasterSettings, serializeMasterSettings } from './services/masterSettings';
 import { audioEngine } from './services/audioService';
 import { ALL_MIDI_INPUTS } from './services/MidiService';
-import { VOCODER_STORAGE_KEY, parseVocoderSettings, serializeVocoderSettings } from './services/vocoderSettings';
-import { HeldNotes, fitToRange, pcKeyToNote, velocityToGain, DEFAULT_VELOCITY, PC_OCTAVE_DOWN, PC_OCTAVE_UP } from './services/noteInput';
-import { NUM_PATTERNS, SONG_STEPS, stepsFromTimeSig, resizeSequence, emptyBasslineStep, createDefaultPattern, createDefaultProject, parseProjectData, serializeProject } from './services/projectIO';
+import { logger } from './services/logger';
+import { useToast } from './hooks/useToast';
+import { useVocoder } from './hooks/useVocoder';
+import { useProjectState } from './hooks/useProjectState';
 
-const PROJECT_STORAGE_KEY = 'gemini-groove-project';
+const MIDI_OUTPUT_OPTIONS = [{ value: '', label: 'Ningún (Desactivado)' }];
+const MIDI_INPUT_OPTIONS = [{ value: ALL_MIDI_INPUTS, label: 'Todas as entradas' }, { value: '', label: 'Ningún (Desactivado)' }];
 
-const MIDI_OUTPUT_OPTIONS = [{ value: '', label: 'None (Disabled)' }];
-const MIDI_INPUT_OPTIONS = [{ value: ALL_MIDI_INPUTS, label: 'All inputs' }, { value: '', label: 'None (Disabled)' }];
-const DEFAULT_PC_KEYBOARD_BASE = 48; // the A key plays C3
-
-const loadVocoderSettings = (): VocoderParams => {
+const loadMasterSettings = (): MasterEffectsParams => {
   try {
-    const saved = localStorage.getItem(VOCODER_STORAGE_KEY);
-    return parseVocoderSettings(saved ? JSON.parse(saved) : null);
+    const saved = localStorage.getItem(MASTER_STORAGE_KEY);
+    return parseMasterSettings(saved ? JSON.parse(saved) : null);
   } catch (error) {
-    console.error("Failed to load vocoder settings:", error);
-    return parseVocoderSettings(null);
+    logger.error('Failed to load master settings:', error);
+    return parseMasterSettings(null);
   }
 };
 
 const App: React.FC = () => {
-  const [timeSignature, setTimeSignature] = useState<TimeSignature>([4, 4]);
-
+  const { toast, showToast, dismissToast } = useToast();
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentStep, setCurrentStep] = useState<number | null>(null);
   const [selectedInstrumentId, setSelectedInstrumentId] = useState<string | null>(null);
-
-  const [patterns, setPatterns] = useState<(Pattern | null)[]>(() => createDefaultProject().patterns);
-  const [selectedPatternIndex, setSelectedPatternIndex] = useState<number>(0);
-  const [clipboard, setClipboard] = useState<Pattern | null>(null);
-  const [instrumentClipboard, setInstrumentClipboard] = useState<Velocity[] | null>(null);
-
   const [masterVolume, setMasterVolume] = useState<number>(0.7);
-
-  const [vocoderParams, setVocoderParams] = useState<VocoderParams>(loadVocoderSettings);
-  const [pcKeyboardBase, setPcKeyboardBase] = useState<number>(DEFAULT_PC_KEYBOARD_BASE);
-  // Latest vocoder params for the note input listeners, which live outside React's render cycle
-  const vocoderParamsRef = useRef(vocoderParams);
-  vocoderParamsRef.current = vocoderParams;
-
-  // --- Derived State ---
-  const activePattern = patterns[selectedPatternIndex] ?? createDefaultPattern(timeSignature);
-  const { tempo, swing, instruments, bassline: basslinePattern } = activePattern;
-
-  const saveTimeoutRef = useRef<number | null>(null);
-
-  // Song Mode State
+  const [masterParams, setMasterParams] = useState<MasterEffectsParams>(loadMasterSettings);
   const [isSongModeActive, setIsSongModeActive] = useState<boolean>(false);
-  const [songSequence, setSongSequence] = useState<(number | null)[]>(() => Array(SONG_STEPS).fill(null));
-  const [isSongLooping, setIsSongLooping] = useState<boolean>(false);
   const [currentSongStep, setCurrentSongStep] = useState<number | null>(null);
 
-
-
-  const [isLoaded, setIsLoaded] = useState<boolean>(false);
-
-
-  const saveProject = (patternsToSave: (Pattern | null)[], songSeqToSave: (number | null)[], isLoopingToSave: boolean) => {
-    try {
-      const projectData: ProjectData = {
-        patterns: patternsToSave,
-        song: { sequence: songSeqToSave, isLooping: isLoopingToSave },
-      };
-      localStorage.setItem(PROJECT_STORAGE_KEY, serializeProject(projectData));
-    } catch (error) {
-      console.error("Failed to save project to localStorage:", error);
-    }
-  };
-
-  const applyProject = (project: ProjectData, patternIndex: number) => {
-    setPatterns(project.patterns);
-    setSongSequence(project.song.sequence);
-    setIsSongLooping(project.song.isLooping);
-    const pattern = project.patterns[patternIndex];
-    if (pattern) setTimeSignature(pattern.timeSignature);
-  };
-
   useEffect(() => {
-    try {
-      const savedProject = localStorage.getItem(PROJECT_STORAGE_KEY);
-      if (savedProject) {
-        applyProject(parseProjectData(JSON.parse(savedProject)), selectedPatternIndex);
+    audioEngine.updateMasterParams(masterParams);
+    const timeoutId = window.setTimeout(() => {
+      try {
+        localStorage.setItem(MASTER_STORAGE_KEY, serializeMasterSettings(masterParams));
+      } catch (error) {
+        logger.error('Failed to save master settings:', error);
       }
-    } catch (error) {
-      console.error("Failed to load project, using defaults:", error);
-    } finally {
-      setIsLoaded(true);
-    }
+    }, 300);
+    return () => clearTimeout(timeoutId);
+  }, [masterParams]);
+
+  const handleMasterParamChange = useCallback(<K extends keyof MasterEffectsParams>(
+    param: K,
+    value: MasterEffectsParams[K]
+  ) => {
+    setMasterParams(prev => {
+      const next = { ...prev, [param]: value };
+      audioEngine.updateMasterParams(next);
+      return next;
+    });
   }, []);
 
-  // Autosave project changes
-  useEffect(() => {
-    if (isLoaded) {
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current);
-      }
-      saveTimeoutRef.current = window.setTimeout(() => {
-        saveProject(patterns, songSequence, isSongLooping);
-      }, 1000); // Autosave after 1 second of inactivity
-    }
-  }, [patterns, songSequence, isSongLooping, isLoaded]);
+  const handleProjectImported = useCallback(() => {
+    setIsSongModeActive(false);
+  }, []);
 
+  const {
+    timeSignature,
+    setTimeSignature,
+    patterns,
+    selectedPatternIndex,
+    setSelectedPatternIndex,
+    activePattern,
+    clipboard,
+    instrumentClipboard,
+    songSequence,
+    isSongLooping,
+    isLoaded,
+    handleTempoChange,
+    handleSwingChange,
+    handleTimeSignatureChange,
+    handleStepClick,
+    handleStepVelocityWheel,
+    handleClearStep,
+    handleMuteToggle,
+    handleSoloToggle,
+    handleParamChange,
+    handleVolumeChange,
+    handleInstrumentAction,
+    handleSavePattern,
+    handleCopyPattern,
+    handlePastePattern,
+    handleExportPatterns,
+    handleImportPatterns,
+    handleToggleSongLoop,
+    handleSongStepClick,
+    handleClearSong,
+    handleBasslineParamChange,
+    handleBasslineNoteClick,
+    handleBasslineVelocityWheel,
+    handleClearBasslineStep,
+    handleBasslineControlToggle,
+    applyGeneratedPattern,
+    applyGeneratedSong,
+    resetProject,
+  } = useProjectState(showToast, handleProjectImported);
 
+  const {
+    vocoderParams,
+    pcKeyboardBase,
+    handleVocoderParamChange,
+    resetVocoder,
+    startMicVisualizer,
+    stopMicVisualizer,
+  } = useVocoder(showToast);
+
+  const { tempo, swing, instruments, bassline: basslinePattern } = activePattern;
 
   const loadPatternState = useCallback((patternIndex: number, songStepIndex: number | null = null) => {
     const patternToLoad = patterns[patternIndex];
@@ -123,7 +130,7 @@ const App: React.FC = () => {
     setCurrentSongStep(songStepIndex);
     setTimeSignature(patternToLoad.timeSignature);
     setCurrentStep(null);
-  }, [patterns]);
+  }, [patterns, setSelectedPatternIndex, setTimeSignature]);
 
   const sequencerEngineRef = useRef<SequencerEngine | null>(null);
   if (sequencerEngineRef.current === null) {
@@ -141,7 +148,7 @@ const App: React.FC = () => {
       onPlaybackEnd: () => setIsPlaying(false),
       onTimeSignatureChange: setTimeSignature,
     });
-  }, [sequencerEngine, loadPatternState]);
+  }, [sequencerEngine, loadPatternState, setTimeSignature]);
 
   useEffect(() => {
     sequencerEngine.setPatterns(patterns);
@@ -159,17 +166,14 @@ const App: React.FC = () => {
     sequencerEngine.setSongMode(isSongModeActive);
   }, [sequencerEngine, isSongModeActive]);
 
-  // This effect syncs the main app state to the engine when not playing
+  // Sync selected pattern to engine when stopped
   useEffect(() => {
-    if (!isPlaying) {
-      const currentPattern = patterns[selectedPatternIndex];
-      if (currentPattern) {
-        sequencerEngine.loadPattern(selectedPatternIndex);
-      }
+    if (!isPlaying && patterns[selectedPatternIndex]) {
+      sequencerEngine.loadPattern(selectedPatternIndex);
     }
   }, [isPlaying, selectedPatternIndex, patterns, sequencerEngine]);
 
-  // This effect syncs pattern changes (mutes, steps, params) to the engine WHILE playing
+  // Sync live edits (mutes, steps, params) to engine during playback
   useEffect(() => {
     if (isPlaying && activePattern) {
       sequencerEngine.reloadCurrentPattern(activePattern);
@@ -178,164 +182,35 @@ const App: React.FC = () => {
     }
   }, [isPlaying, activePattern, tempo, swing, sequencerEngine]);
 
-  // Save vocoder settings (debounced: sliders fire many changes)
-  useEffect(() => {
-    const timeoutId = window.setTimeout(() => {
-      try {
-        localStorage.setItem(VOCODER_STORAGE_KEY, serializeVocoderSettings(vocoderParams));
-      } catch (error) {
-        console.error("Failed to save vocoder settings:", error);
-      }
-    }, 300);
-    return () => clearTimeout(timeoutId);
-  }, [vocoderParams]);
-
-  // --- Vocoder Initialization ---
-  useEffect(() => {
-    audioEngine.updateVocoderParams(vocoderParams);
-    if (INITIAL_VOCODER_PARAMS.enabled) {
-      audioEngine.toggleVocoder(true).catch(() => {
-        setVocoderParams(prev => ({ ...prev, enabled: false }));
-      });
-    }
-  }, []); // Run only once on mount
-
   const handlePlayToggle = useCallback(async () => {
     if (!isLoaded) return;
-    await sequencerEngine.togglePlayback(tempo, swing);
-    setIsPlaying(sequencerEngine.isPlayingState());
-  }, [isLoaded, sequencerEngine, tempo, swing]);
-
-  const updateCurrentPattern = useCallback((updater: (pattern: Pattern) => Pattern) => {
-    setPatterns(prevPatterns => {
-      const newPatterns = [...prevPatterns];
-      const currentPattern = newPatterns[selectedPatternIndex] ?? createDefaultPattern(timeSignature);
-      newPatterns[selectedPatternIndex] = updater(currentPattern);
-      return newPatterns;
-    });
-  }, [selectedPatternIndex, timeSignature]);
-
-  const handleTempoChange = useCallback((newTempo: number) => updateCurrentPattern(p => ({ ...p, tempo: newTempo })), [updateCurrentPattern]);
-  const handleSwingChange = useCallback((newSwing: number) => updateCurrentPattern(p => ({ ...p, swing: newSwing })), [updateCurrentPattern]);
+    try {
+      await sequencerEngine.togglePlayback(tempo, swing);
+      setIsPlaying(sequencerEngine.isPlayingState());
+    } catch (error) {
+      logger.error('Failed to toggle playback:', error);
+      setIsPlaying(false);
+      showToast('Erro ao iniciar o motor de audio.', 'error');
+    }
+  }, [isLoaded, sequencerEngine, tempo, swing, showToast]);
 
   const handleMasterVolumeChange = useCallback((value: number) => {
     setMasterVolume(value);
     audioEngine.setMasterVolume(value);
   }, []);
 
-  const handleTimeSignatureChange = useCallback((newTimeSignature: TimeSignature) => {
-    setTimeSignature(newTimeSignature);
-    const newSteps = stepsFromTimeSig(newTimeSignature);
-    updateCurrentPattern(p => ({
-      ...p,
-      timeSignature: newTimeSignature,
-      instruments: p.instruments.map(inst => ({ ...inst, sequence: resizeSequence(inst.sequence, newSteps, () => 0 as Velocity) })),
-      bassline: { ...p.bassline!, sequence: resizeSequence(p.bassline!.sequence, newSteps, emptyBasslineStep) }
-    }));
-  }, [updateCurrentPattern]);
+  const handleInstrumentSelect = useCallback(
+    (id: string) => setSelectedInstrumentId(prev => prev === id ? null : id),
+    []
+  );
 
-  const handleStepClick = useCallback((instrumentIndex: number, stepIndex: number) => {
-    updateCurrentPattern(p => {
-      const newInstruments = JSON.parse(JSON.stringify(p.instruments));
-      const sequence = newInstruments[instrumentIndex].sequence;
-      sequence[stepIndex] = ((sequence[stepIndex] + 1) % 6) as Velocity;
-      return { ...p, instruments: newInstruments };
-    });
-  }, [updateCurrentPattern]);
-
-  const handleClearStep = useCallback((instrumentIndex: number, stepIndex: number) => {
-    updateCurrentPattern(p => {
-      const newInstruments = JSON.parse(JSON.stringify(p.instruments));
-      newInstruments[instrumentIndex].sequence[stepIndex] = 0;
-      return { ...p, instruments: newInstruments };
-    });
-  }, [updateCurrentPattern]);
-
-  const handleInstrumentSelect = useCallback((id: string) => setSelectedInstrumentId(prev => prev === id ? null : id), []);
-  const handleMuteToggle = useCallback((id: string) => updateCurrentPattern(p => ({ ...p, instruments: p.instruments.map(i => i.id === id ? { ...i, isMuted: !i.isMuted } : i) })), [updateCurrentPattern]);
-  const handleSoloToggle = useCallback((id: string) => updateCurrentPattern(p => ({ ...p, instruments: p.instruments.map(i => i.id === id ? { ...i, isSolo: !i.isSolo } : i) })), [updateCurrentPattern]);
-  const handleParamChange = useCallback((id: string, param: keyof InstrumentParams, value: number) => updateCurrentPattern(p => ({ ...p, instruments: p.instruments.map(i => i.id === id ? { ...i, params: { ...i.params, [param]: value } } : i) })), [updateCurrentPattern]);
-  const handleVolumeChange = useCallback((id: string, value: number) => updateCurrentPattern(p => ({ ...p, instruments: p.instruments.map(i => i.id === id ? { ...i, volume: value } : i) })), [updateCurrentPattern]);
-
-  const handleInstrumentAction = useCallback((id: string, action: 'copy' | 'paste' | 'clear') => {
-    switch (action) {
-      case 'copy':
-        const instrument = activePattern.instruments.find(inst => inst.id === id);
-        if (instrument) {
-          setInstrumentClipboard(instrument.sequence);
-        }
-        break;
-      case 'paste':
-        if (instrumentClipboard) {
-          // Fit the copied steps to this pattern's length (it may use another time signature)
-          updateCurrentPattern(p => ({
-            ...p,
-            instruments: p.instruments.map(inst => inst.id === id
-              ? { ...inst, sequence: resizeSequence([...instrumentClipboard], inst.sequence.length, () => 0 as Velocity) }
-              : inst)
-          }));
-        }
-        break;
-      case 'clear':
-        updateCurrentPattern(p => ({
-          ...p,
-          instruments: p.instruments.map(inst => inst.id === id ? { ...inst, sequence: Array(inst.sequence.length).fill(0) as Velocity[] } : inst)
-        }));
-        break;
-    }
-  }, [activePattern, instrumentClipboard, updateCurrentPattern]);
-
-  const handleSavePattern = useCallback(() => {
-    // The pattern is now updated in real-time, so we just need to save the project.
-    saveProject(patterns, songSequence, isSongLooping);
-  }, [patterns, songSequence, isSongLooping]);
-
-  const handleLoadPattern = useCallback(async (index: number) => {
+  const handleLoadPattern = useCallback((index: number) => {
     if (isPlaying) {
-      await sequencerEngine.loadPattern(index);
+      sequencerEngine.loadPattern(index);
     }
     setSelectedPatternIndex(index);
     setIsSongModeActive(false);
-  }, [isPlaying, sequencerEngine, setSelectedPatternIndex, setIsSongModeActive]);
-
-  const handleCopyPattern = useCallback(() => setClipboard(activePattern), [activePattern, setClipboard]);
-  const handlePastePattern = useCallback(() => {
-    if (clipboard) {
-      updateCurrentPattern(() => JSON.parse(JSON.stringify(clipboard)));
-      // The pasted pattern brings its own time signature
-      setTimeSignature(clipboard.timeSignature);
-    }
-  }, [clipboard, updateCurrentPattern]);
-  const handleExportPatterns = useCallback(() => {
-    const projectData: ProjectData = { patterns, song: { sequence: songSequence, isLooping: isSongLooping } };
-    const blob = new Blob([serializeProject(projectData, true)], { type: 'application/json' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `gemini-groove-project-${new Date().toISOString().slice(0, 10)}.json`;
-    link.click();
-    URL.revokeObjectURL(link.href);
-  }, [patterns, songSequence, isSongLooping]);
-
-  const handleImportPatterns = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const projectData = parseProjectData(JSON.parse(e.target?.result as string));
-        applyProject(projectData, 0);
-        setSelectedPatternIndex(0);
-        setIsSongModeActive(false);
-
-        alert("Project imported successfully!");
-      } catch (error) {
-        alert(`Error importing project: ${error instanceof Error ? error.message : "Unknown error"}`);
-      } finally {
-        if (event.target) event.target.value = '';
-      }
-    };
-    reader.readAsText(file);
-  }, [setPatterns, setSongSequence, setIsSongLooping, setTimeSignature, setSelectedPatternIndex, setIsSongModeActive]);
+  }, [isPlaying, sequencerEngine, setSelectedPatternIndex]);
 
   const handleToggleSongMode = useCallback(() => {
     if (isPlaying) {
@@ -343,200 +218,52 @@ const App: React.FC = () => {
       setIsPlaying(false);
     }
     setIsSongModeActive(prev => !prev);
-  }, [isPlaying, sequencerEngine, setIsPlaying, setIsSongModeActive]);
-  const handleToggleSongLoop = useCallback(() => {
-    const newLoopingState = !isSongLooping;
-    setIsSongLooping(newLoopingState);
-    saveProject(patterns, songSequence, newLoopingState);
-  }, [isSongLooping, patterns, songSequence, setIsSongLooping]);
-
-  const handleSongStepClick = useCallback((stepIndex: number) => {
-    setSongSequence(prevSequence => {
-      const newSequence = [...prevSequence];
-      const currentValue = newSequence[stepIndex];
-      let nextValue: number | null = null;
-      if (currentValue === null) {
-        nextValue = 0;
-      } else if (currentValue < NUM_PATTERNS - 1) {
-        nextValue = currentValue + 1;
-      }
-      newSequence[stepIndex] = nextValue;
-      return newSequence;
-    });
-  }, [setSongSequence]);
-
-  const handleClearSong = useCallback(() => {
-    setSongSequence(Array(SONG_STEPS).fill(null));
-  }, [setSongSequence]);
+  }, [isPlaying, sequencerEngine]);
 
   const handleReset = useCallback(() => {
     if (isPlaying) {
       sequencerEngine.stop();
       setIsPlaying(false);
     }
-    applyProject(createDefaultProject(), 0);
-    setSelectedPatternIndex(0);
-    setClipboard(null);
-    setVocoderParams(JSON.parse(JSON.stringify(INITIAL_VOCODER_PARAMS)));
+    resetProject();
+    resetVocoder();
+    const defaultMaster = { ...INITIAL_MASTER_PARAMS };
+    setMasterParams(defaultMaster);
+    audioEngine.updateMasterParams(defaultMaster);
+    localStorage.removeItem(MASTER_STORAGE_KEY);
     setIsSongModeActive(false);
-    localStorage.removeItem(PROJECT_STORAGE_KEY);
-    alert("Application state reset to defaults!");
-  }, [isPlaying, sequencerEngine, setIsPlaying, setTimeSignature, setPatterns, setSelectedPatternIndex, setClipboard, setVocoderParams, setIsSongModeActive, setSongSequence, setIsSongLooping]);
+    showToast('Estado da aplicación restablecido aos valores por defecto.', 'info');
+  }, [isPlaying, sequencerEngine, resetProject, resetVocoder, showToast]);
 
-  // --- MIDI Output Handlers ---
   const handleMidiOutputChange = useCallback((outputName: string) => {
     sequencerEngine.setMidiOutput(outputName);
   }, [sequencerEngine]);
 
   const handleMidiInputChange = useCallback((inputName: string) => {
     audioEngine.setMidiInput(inputName);
-  }, [audioEngine]);
+  }, []);
 
-  // --- Note input (MIDI keyboard / PC keyboard) plays the vocoder's Synth Pitch ---
-  const setSynthPitch = useCallback((note: number) => {
-    const synthPitch = fitToRange(note, SYNTH_PITCH_MIN, SYNTH_PITCH_MAX);
-    if (vocoderParamsRef.current.synthPitch === synthPitch) return;
-    const newParams = { ...vocoderParamsRef.current, synthPitch };
-    vocoderParamsRef.current = newParams;
-    setVocoderParams(newParams);
-    audioEngine.updateVocoderParams(newParams);
-  }, [audioEngine]);
-
-  // Held note keys from MIDI and the PC keyboard together. The latest one sets Synth Pitch; the synth
-  // plays the latest MAX_SYNTH_VOICES of them (Poly) or just the latest (Mono). With no key held it plays
-  // Synth Pitch, and the key gate (if on) closes.
-  const heldNotesRef = useRef(new HeldNotes());
-  // Velocity per held note, and of the last pressed one (used for Synth Pitch when no key is held)
-  const noteVelocitiesRef = useRef(new Map<number, number>());
-  const lastVelocityRef = useRef(DEFAULT_VELOCITY);
-  const updateSynthVoices = useCallback(() => {
-    const params = vocoderParamsRef.current;
-    const held = heldNotesRef.current.latest(params.poly ? MAX_SYNTH_VOICES : 1);
-    const notes = held.length > 0 ? held : [params.synthPitch];
-    const velocities = held.length > 0 ? held.map(note => noteVelocitiesRef.current.get(note) ?? DEFAULT_VELOCITY) : [lastVelocityRef.current];
-    audioEngine.setSynthNotes(
-      notes.map(note => fitToRange(note, SYNTH_PITCH_MIN, SYNTH_PITCH_MAX)),
-      // Glide only makes sense for a single line of notes, so it applies in Mono only
-      params.poly ? 0 : params.glide,
-      velocities.map(velocity => velocityToGain(velocity, params.velocitySensitivity)),
-    );
-    audioEngine.setNoteKeyHeld(held.length > 0);
-  }, [audioEngine]);
-
-  const handleNoteKey = useCallback((note: number, on: boolean, velocity: number) => {
-    const held = heldNotesRef.current;
-    if (on) {
-      noteVelocitiesRef.current.set(note, velocity);
-      lastVelocityRef.current = velocity;
-    } else {
-      noteVelocitiesRef.current.delete(note);
+  const handleApplyGeneratedPattern = useCallback((pattern: Pattern, master?: MasterEffectsParams) => {
+    applyGeneratedPattern(pattern);
+    if (master) {
+      setMasterParams(master);
+      audioEngine.updateMasterParams(master);
     }
-    const current = on ? held.press(note) : held.release(note);
-    if (current !== null) setSynthPitch(current);
-    updateSynthVoices();
-  }, [setSynthPitch, updateSynthVoices]);
+    setIsSongModeActive(false);
+  }, [applyGeneratedPattern]);
 
-  useEffect(() => audioEngine.subscribeMidiNotes(({ note, on, velocity }) => handleNoteKey(note, on, velocity)), [audioEngine, handleNoteKey]);
-
-  // Synth Pitch slider, Mono/Poly and velocity sensitivity changes
-  useEffect(() => {
-    updateSynthVoices();
-  }, [vocoderParams.synthPitch, vocoderParams.poly, vocoderParams.velocitySensitivity, updateSynthVoices]);
-
-  const pcKeyboardBaseRef = useRef(pcKeyboardBase);
-  pcKeyboardBaseRef.current = pcKeyboardBase;
-
-  useEffect(() => {
-    // Note per key code, as pressed: releasing must stop that note even if the octave changed meanwhile
-    const pressed = new Map<string, number>();
-    const isTyping = (target: EventTarget | null) =>
-      target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName));
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
-      if (e.code === PC_OCTAVE_DOWN || e.code === PC_OCTAVE_UP) {
-        const step = e.code === PC_OCTAVE_UP ? 12 : -12;
-        setPcKeyboardBase(base => Math.min(Math.max(base + step, SYNTH_PITCH_MIN), SYNTH_PITCH_MAX - 12));
-        return;
-      }
-      const note = pcKeyToNote(e.code, pcKeyboardBaseRef.current);
-      if (note === undefined) return;
-      pressed.set(e.code, note);
-      handleNoteKey(note, true, DEFAULT_VELOCITY); // the PC keyboard has no velocity
-    };
-    const handleKeyUp = (e: KeyboardEvent) => {
-      const note = pressed.get(e.code);
-      if (note === undefined) return;
-      pressed.delete(e.code);
-      handleNoteKey(note, false, 0);
-    };
-    // Keys released while the window is unfocused never send keyup
-    const handleBlur = () => {
-      pressed.forEach(note => handleNoteKey(note, false, 0));
-      pressed.clear();
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
-    window.addEventListener('blur', handleBlur);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
-      window.removeEventListener('blur', handleBlur);
-    };
-  }, [handleNoteKey]);
-
-  // --- Bassline Handlers ---
-  const handleBasslineParamChange = useCallback((param: keyof BasslineParams, value: number | Waveform | boolean) => {
-    updateCurrentPattern(p => ({ ...p, bassline: { ...p.bassline!, params: { ...p.bassline!.params, [param]: value } } }));
-  }, [updateCurrentPattern]);
-
-  // --- Vocoder Handlers ---
-  const handleVocoderParamChange = useCallback((param: keyof VocoderParams, value: string | number | boolean) => {
-    const newParams = { ...vocoderParams, [param]: value };
-    setVocoderParams(newParams);
-    audioEngine.updateVocoderParams(newParams);
-
-    if (param === 'enabled') {
-      audioEngine.toggleVocoder(value as boolean).catch(() => {
-        setVocoderParams(prev => ({ ...prev, enabled: false }));
-      });
+  const handleApplyGeneratedSong = useCallback((project: ProjectData, master?: MasterEffectsParams) => {
+    if (isPlaying) {
+      sequencerEngine.stop();
+      setIsPlaying(false);
     }
-  }, [vocoderParams, setVocoderParams, audioEngine]);
-
-  // Stable references so the memoised VocoderControls doesn't restart the visualizer on every render
-  const startMicVisualizer = useCallback((canvas: HTMLCanvasElement) => audioEngine.startMicVisualizer(canvas), [audioEngine]);
-  const stopMicVisualizer = useCallback(() => audioEngine.stopMicVisualizer(), [audioEngine]);
-
-  const handleBasslineNoteClick = useCallback((stepIndex: number, note: number) => {
-    updateCurrentPattern(p => {
-      const newSequence = JSON.parse(JSON.stringify(p.bassline!.sequence));
-      const step = newSequence[stepIndex];
-      if (step.note === note) {
-        const newVelocity = ((step.velocity + 1) % 6) as Velocity;
-        newSequence[stepIndex] = newVelocity === 0 ? { ...step, note: null, velocity: 0 } : { ...step, velocity: newVelocity };
-      } else {
-        newSequence[stepIndex] = { ...step, note: note, velocity: 1 };
-      }
-      return { ...p, bassline: { ...p.bassline!, sequence: newSequence } };
-    });
-  }, [updateCurrentPattern]);
-
-  const handleClearBasslineStep = useCallback((stepIndex: number) => {
-    updateCurrentPattern(p => {
-      const newSequence = JSON.parse(JSON.stringify(p.bassline!.sequence));
-      newSequence[stepIndex] = { ...newSequence[stepIndex], note: null, velocity: 0 };
-      return { ...p, bassline: { ...p.bassline!, sequence: newSequence } };
-    });
-  }, [updateCurrentPattern]);
-
-  const handleBasslineControlToggle = useCallback((stepIndex: number, control: 'slide' | 'tie') => {
-    updateCurrentPattern(p => {
-      const newSequence = JSON.parse(JSON.stringify(p.bassline!.sequence));
-      newSequence[stepIndex] = { ...newSequence[stepIndex], [control]: !newSequence[stepIndex][control] };
-      return { ...p, bassline: { ...p.bassline!, sequence: newSequence } };
-    });
-  }, [updateCurrentPattern]);
+    applyGeneratedSong(project);
+    if (master) {
+      setMasterParams(master);
+      audioEngine.updateMasterParams(master);
+    }
+    setIsSongModeActive(true);
+  }, [isPlaying, sequencerEngine, applyGeneratedSong]);
 
   return (
     <div className="bg-gray-900 text-white min-h-screen flex flex-col items-center justify-start p-4 font-sans">
@@ -546,18 +273,80 @@ const App: React.FC = () => {
           <p className="text-gray-400 mt-1">Unha caixa de ritmos con liña de baixo e vocoder</p>
         </header>
         <main className="space-y-6 flex flex-col items-center">
-          <TransportControls isPlaying={isPlaying} onPlayToggle={handlePlayToggle} tempo={tempo} onTempoChange={handleTempoChange} swing={swing} onSwingChange={handleSwingChange} timeSignature={timeSignature} onTimeSignatureChange={handleTimeSignatureChange} masterVolume={masterVolume} onMasterVolumeChange={handleMasterVolumeChange} />
+          <TransportControls
+            isPlaying={isPlaying}
+            onPlayToggle={handlePlayToggle}
+            tempo={tempo}
+            onTempoChange={handleTempoChange}
+            swing={swing}
+            onSwingChange={handleSwingChange}
+            timeSignature={timeSignature}
+            onTimeSignatureChange={handleTimeSignatureChange}
+            masterVolume={masterVolume}
+            onMasterVolumeChange={handleMasterVolumeChange}
+          />
           <div className="flex flex-col md:flex-row gap-4">
-            <MidiPortSelector id="midi-output" label="MIDI Output" fixedOptions={MIDI_OUTPUT_OPTIONS} onSelect={handleMidiOutputChange} subscribePorts={audioEngine.subscribeMidiOutputs} />
-            <MidiPortSelector id="midi-input" label="MIDI Input" fixedOptions={MIDI_INPUT_OPTIONS} onSelect={handleMidiInputChange} subscribePorts={audioEngine.subscribeMidiInputs} />
+            <MidiPortSelector id="midi-output" label="Saída MIDI" fixedOptions={MIDI_OUTPUT_OPTIONS} onSelect={handleMidiOutputChange} subscribePorts={audioEngine.subscribeMidiOutputs} />
+            <MidiPortSelector id="midi-input" label="Entrada MIDI" fixedOptions={MIDI_INPUT_OPTIONS} onSelect={handleMidiInputChange} subscribePorts={audioEngine.subscribeMidiInputs} />
           </div>
-          <PatternControls patterns={patterns} selectedPatternIndex={selectedPatternIndex} onLoad={handleLoadPattern} onSave={handleSavePattern} onExport={handleExportPatterns} onImport={handleImportPatterns} onCopy={handleCopyPattern} onPaste={handlePastePattern} isClipboardEmpty={clipboard === null} isPlaying={isPlaying} onReset={handleReset} />
-          <SongSequencer sequence={songSequence} isActive={isSongModeActive} isLooping={isSongLooping} currentStep={currentSongStep} onToggle={handleToggleSongMode} onToggleLoop={handleToggleSongLoop} onStepClick={handleSongStepClick} onClear={handleClearSong} />
+          <PatternControls
+            patterns={patterns}
+            selectedPatternIndex={selectedPatternIndex}
+            onLoad={handleLoadPattern}
+            onSave={handleSavePattern}
+            onExport={handleExportPatterns}
+            onImport={handleImportPatterns}
+            onCopy={handleCopyPattern}
+            onPaste={handlePastePattern}
+            isClipboardEmpty={clipboard === null}
+            isPlaying={isPlaying}
+            onReset={handleReset}
+          />
+          <SongSequencer
+            sequence={songSequence}
+            isActive={isSongModeActive}
+            isLooping={isSongLooping}
+            currentStep={currentSongStep}
+            onToggle={handleToggleSongMode}
+            onToggleLoop={handleToggleSongLoop}
+            onStepClick={handleSongStepClick}
+            onClear={handleClearSong}
+          />
 
           {isLoaded && (
             <>
-              <Sequencer instruments={instruments} currentStep={currentStep} selectedInstrumentId={selectedInstrumentId} timeSignature={timeSignature} onStepClick={handleStepClick} onStepClear={handleClearStep} onInstrumentSelect={handleInstrumentSelect} onMuteToggle={handleMuteToggle} onSoloToggle={handleSoloToggle} onParamChange={handleParamChange} onVolumeChange={handleVolumeChange} onInstrumentAction={handleInstrumentAction} isInstrumentPasteDisabled={instrumentClipboard === null} />
-              <BasslineSequencer basslinePattern={basslinePattern} currentStep={currentStep} timeSignature={timeSignature} onNoteClick={handleBasslineNoteClick} onStepClear={handleClearBasslineStep} onParamChange={handleBasslineParamChange} onControlToggle={handleBasslineControlToggle} />
+              <Sequencer
+                instruments={instruments}
+                currentStep={currentStep}
+                selectedInstrumentId={selectedInstrumentId}
+                timeSignature={timeSignature}
+                onStepClick={handleStepClick}
+                onStepVelocityWheel={handleStepVelocityWheel}
+                onStepClear={handleClearStep}
+                onInstrumentSelect={handleInstrumentSelect}
+                onMuteToggle={handleMuteToggle}
+                onSoloToggle={handleSoloToggle}
+                onParamChange={handleParamChange}
+                onVolumeChange={handleVolumeChange}
+                onInstrumentAction={handleInstrumentAction}
+                isInstrumentPasteDisabled={instrumentClipboard === null}
+              />
+              {basslinePattern && (
+                <BasslineSequencer
+                  basslinePattern={basslinePattern}
+                  currentStep={currentStep}
+                  timeSignature={timeSignature}
+                  onNoteClick={handleBasslineNoteClick}
+                  onVelocityWheel={handleBasslineVelocityWheel}
+                  onStepClear={handleClearBasslineStep}
+                  onParamChange={handleBasslineParamChange}
+                  onControlToggle={handleBasslineControlToggle}
+                />
+              )}
+              <MasterControls
+                params={masterParams}
+                onParamChange={handleMasterParamChange}
+              />
               <VocoderControls
                 params={vocoderParams}
                 onParamChange={handleVocoderParamChange}
@@ -565,14 +354,21 @@ const App: React.FC = () => {
                 startVisualizer={startMicVisualizer}
                 stopVisualizer={stopMicVisualizer}
               />
+              <AiGeneratorControls
+                currentTimeSignature={timeSignature}
+                onApplyPattern={handleApplyGeneratedPattern}
+                onApplySong={handleApplyGeneratedSong}
+                onNotify={showToast}
+              />
             </>
           )}
         </main>
 
         <footer className="text-center text-gray-500 text-sm">
-          <p>Sound synthesis powered by the Web Audio API.</p>
+          <p>Síntese de son impulsada pola Web Audio API.</p>
         </footer>
       </div>
+      <Toast toast={toast} onDismiss={dismissToast} />
     </div>
   );
 };

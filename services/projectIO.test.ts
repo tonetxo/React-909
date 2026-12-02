@@ -65,11 +65,29 @@ describe('mergePatternData', () => {
     const pattern = mergePatternData({
       tempo: 999,
       swing: -5,
-      instruments: [{ id: 'snare', sequence: [9, -1, 'x', 3] }],
+      instruments: [{ id: 'snare', sequence: [9, -1, 'x', NaN, 2.35, 4.8] }],
     });
     expect(pattern.tempo).toBe(240);
     expect(pattern.swing).toBe(0);
-    expect(pattern.instruments.find(i => i.id === 'snare')!.sequence.slice(0, 4)).toEqual([0, 0, 0, 3]);
+    expect(pattern.instruments.find(i => i.id === 'snare')!.sequence.slice(0, 6)).toEqual([0, 0, 0, 0, 2.35, 4.8]);
+  });
+
+  it('preserves continuous bassline velocities on parseProjectData', () => {
+    const project = parseProjectData({
+      patterns: [{
+        bassline: {
+          sequence: [
+            { note: 36, velocity: 2.35, slide: false, tie: false },
+            { note: 38, velocity: 4.8, slide: true, tie: false },
+            { note: 40, velocity: 7, slide: false, tie: false },
+          ],
+        },
+      }],
+    });
+    const seq = project.patterns[0]!.bassline!.sequence;
+    expect(seq[0].velocity).toBe(2.35);
+    expect(seq[1].velocity).toBe(4.8);
+    expect(seq[2].velocity).toBe(0);
   });
 
   it('migrates legacy bassline accents to velocity', () => {
@@ -84,6 +102,40 @@ describe('mergePatternData', () => {
   it('ignores unknown instrument ids', () => {
     const pattern = mergePatternData({ instruments: [{ id: 'cowbell', sequence: [5] }] });
     expect(pattern.instruments.some(i => i.id === 'cowbell')).toBe(false);
+  });
+
+  it('clamps out-of-range instrument and bassline params and drops unknown keys', () => {
+    const pattern = mergePatternData({
+      instruments: [{
+        id: 'kick',
+        params: { pitch: 999, decay: -5, punch: NaN, bogus: 123 },
+      }],
+      bassline: {
+        params: {
+          enabled: 'yes',
+          waveform: 'invalid_wave',
+          cutoff: 99999,
+          resonance: -10,
+          decay: Infinity,
+          volume: 2.5,
+          extraField: 'drop-me',
+        },
+      },
+    });
+    const kick = pattern.instruments.find(i => i.id === 'kick')!;
+    expect(kick.params.pitch).toBe(100);
+    expect(kick.params.decay).toBe(0.1);
+    expect(kick.params.punch).toBe(0);
+    expect((kick.params as Record<string, unknown>).bogus).toBeUndefined();
+
+    const bassParams = pattern.bassline!.params;
+    expect(bassParams.enabled).toBe(true);
+    expect(bassParams.waveform).toBe('sawtooth');
+    expect(bassParams.cutoff).toBe(5000);
+    expect(bassParams.resonance).toBe(0);
+    expect(bassParams.decay).toBe(0.3);
+    expect(bassParams.volume).toBe(1);
+    expect((bassParams as unknown as Record<string, unknown>).extraField).toBeUndefined();
   });
 });
 
